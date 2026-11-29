@@ -1,6 +1,6 @@
-# hushbox-core
+# nullgis-core
 
-End-to-end encryption core library for Hushbox — NaCl (libsodium) keypair management,
+End-to-end encryption core library for NULLGIS — NaCl (libsodium) keypair management,
 versioned private key file format, versioned message envelope with replay protection,
 versioned QR code payload, an Ed25519 signing key derived from the identity,
 contact verification (TOFU) and a relay client with mailbox authentication.
@@ -17,7 +17,7 @@ pip install -e .
 ## Usage
 
 ```python
-from hushbox_core import AuthenticatedRelayTransport, EncryptionManager
+from nullgis_core import AuthenticatedRelayTransport, EncryptionManager
 
 # Generate or load your NaCl keypair
 mgr = EncryptionManager(data_dir="/path/to/data")
@@ -35,7 +35,7 @@ relay.send(alice_public_key_b64, ciphertext, sender_pubkey_b64=mgr.export_public
 
 ## Relay client
 
-`hushbox_core.relay_auth` implements the client side of the relay protocol,
+`nullgis_core.relay_auth` implements the client side of the relay protocol,
 specified in [`docs/relay-auth.md`](../../docs/relay-auth.md): sending, mailbox
 authentication by challenge-response with the X25519 key (the token stays in
 memory only), long polling and acknowledgement.
@@ -71,14 +71,14 @@ mailbox session for reading and acknowledging.
 
 ## Protecting the private key at rest
 
-`my_private_key.bin` can be wrapped in a versioned container (`hushbox_core.keyfile`)
+`my_private_key.bin` can be wrapped in a versioned container (`nullgis_core.keyfile`)
 that derives a key with Argon2id and seals the private key with a `SecretBox`. A
 password is optional: files written by earlier versions (raw 32 bytes) still load
 unchanged, so existing installations keep working.
 
 ```python
 from pathlib import Path
-from hushbox_core import EncryptionManager, keyfile
+from nullgis_core import EncryptionManager, keyfile
 
 key_path = Path("/path/to/data/my_private_key.bin")
 
@@ -116,7 +116,7 @@ any key change resets `verified` to `False`.
 
 `add_contact` removes whitespace from a pasted key, rejects any other
 character outside the base64 alphabet and stores the canonical spelling
-(`hushbox_core.keys.canonical_public_key`). `rename_contact` refuses a name
+(`nullgis_core.keys.canonical_public_key`). `rename_contact` refuses a name
 that is already taken instead of overwriting that contact.
 
 > **Two different hashes of a public key — do not mix them up.**
@@ -124,20 +124,20 @@ that is already taken instead of overwriting that contact.
 > inbox; it is part of the wire protocol, so every client must hash the base64
 > form. `fingerprint` is SHA-256 over the **raw key bytes** and is the value
 > shown to humans, stable regardless of base64 variant. Derive mailbox ids
-> only with `hushbox_core.keys.mailbox_id` (also `pubkey_to_hash`), which
+> only with `nullgis_core.keys.mailbox_id` (also `pubkey_to_hash`), which
 > hashes the canonical spelling.
 
 ## Message format and replay protection
 
-Every message is a versioned envelope (`hushbox_core.envelope`), format v3 since 0.10.0:
+Every message is a versioned envelope (`nullgis_core.envelope`), format v3 since 0.10.0:
 
 ```
-base64( "HBM1" | version=3 | Box(nonce || ciphertext) )
+base64( "NGM1" | version=3 | Box(nonce || ciphertext) )
 Box plaintext: header copy (5 B) | content type (1 B) | sender public key (32 B) | message ID (16 random bytes) | timestamp ms (uint64 BE) | UTF-8 body
 ```
 
 ```python
-from hushbox_core import envelope
+from nullgis_core import envelope
 
 sealed = envelope.seal(my_private_key, recipient_public_key, "text")
 opened = envelope.open_envelope(my_private_key, sender_public_key, sealed.ciphertext)
@@ -162,6 +162,13 @@ rejected with `InvalidCiphertextFormat`, and v1 (0.5.0) and v2 (0.6.0–0.9.x)
 envelopes with `UnsupportedMessageFormat`. All parties must upgrade together.
 Since 0.10.0 `envelope.seal` and `envelope.open_envelope` take the two keys
 instead of a ready `Box`.
+
+**0.11.0 renames the project to NULLGIS.** The package is now `nullgis-core`
+(import `nullgis_core`, base exception `NullgisError`), and every identifier in
+the formats changes with it: envelope magic `NGM1`, key file magic `NGK1`,
+signature prefix `NGS1`, signing-key personalisation `b"nullgis:ed25519:"` (so
+derived Ed25519 keys differ from 0.10.0) and relay protocol
+`nullgis-relay-auth-v1`. Nothing written by 0.10.0 or earlier is accepted.
 
 ### Content types
 
@@ -229,12 +236,12 @@ than the window are still rejected).
 
 ## Signing key (Ed25519)
 
-Since 0.7.0 every identity also has an Ed25519 signing key (`hushbox_core.signing`).
+Since 0.7.0 every identity also has an Ed25519 signing key (`nullgis_core.signing`).
 It is **derived** from the X25519 private key, so nothing new is stored and
 existing identities have one immediately:
 
 ```
-seed = BLAKE2b-256(key = x25519_private_key, data = b"signing-key/v1", person = b"hushbox:ed25519:")
+seed = BLAKE2b-256(key = x25519_private_key, data = b"signing-key/v1", person = b"nullgis:ed25519:")
 ```
 
 Any standard BLAKE2b implementation reproduces it (see the known-answer test).
@@ -250,18 +257,18 @@ signing.verify(peer_signing_key_b64, "org-cert", payload_bytes, sig)  # raises S
 mgr.export_signing_public_key()                           # base64 Ed25519 public key
 ```
 
-Signed bytes are `b"HBS1" | len(context) | context | message`. The context is
+Signed bytes are `b"NGS1" | len(context) | context | message`. The context is
 1–64 characters of `a-z 0-9 . - _ :`. How contacts learn and trust each other's
 signing keys is not defined yet; it comes with organisation certificates.
 
 ## QR codes
 
-`hushbox_core.qr_payload` defines what a Hushbox QR code contains: compact JSON
+`nullgis_core.qr_payload` defines what a NULLGIS QR code contains: compact JSON
 with a format version and a content type, so a scanner can tell a contact from a
 future invitation or message and refuse what it does not understand.
 
 ```python
-from hushbox_core import qr_payload
+from nullgis_core import qr_payload
 
 text = qr_payload.contact_payload(mgr.export_public_key(), "https://relay.example.com")
 # {"v":1,"type":"contact","public_key":"…","relay_url":"https://relay.example.com"}
@@ -283,7 +290,7 @@ typed one. The pre-0.7.0 payload `{"public_key": …}` is not accepted.
 
 ## Errors
 
-All exceptions derive from `HushboxError`:
+All exceptions derive from `NullgisError`:
 
 | Exception | Raised when |
 |---|---|
@@ -300,8 +307,8 @@ All exceptions derive from `HushboxError`:
 | `ReplayedMessage` | the same message (sender + message ID) was already accepted |
 | `DecryptionError` | decryption or authentication failed (parent of the seven above) |
 | `ReplayStoreError` | the register of received messages cannot be read (corrupted file) |
-| `InvalidQrPayload` | scanned text is not a Hushbox QR code, or a field is malformed |
-| `UnsupportedQrPayload` | a Hushbox QR code of a newer version or an unsupported type |
+| `InvalidQrPayload` | scanned text is not a NULLGIS QR code, or a field is malformed |
+| `UnsupportedQrPayload` | a NULLGIS QR code of a newer version or an unsupported type |
 | `SignatureError` | a signing key or signature is malformed, or a signature does not verify |
 | `RelayAuthError` | mailbox authentication failed (bad challenge, redirect, rejected session); subclasses `RelayPermissionError` (403) and `RelayInsecureTransportError` (HTTP to a remote host) |
 | `RelayRateLimited` | the relay answered 429 (`retry_after` in seconds or `None`) |

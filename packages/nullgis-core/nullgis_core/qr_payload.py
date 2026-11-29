@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Versioned content of Hushbox QR codes (format v1).
+"""Versioned content of NULLGIS QR codes (format v1).
 
 A QR code carries compact JSON with a format version and a content type, so a
 scanner can tell what it is looking at and refuse what it does not understand
@@ -26,7 +26,7 @@ without ``v``) is not accepted.
 Security: the payload is neither encrypted nor signed. Anyone who sees the
 code learns the public key and the relay address, and anyone who can swap the
 printed or displayed code can substitute a key. Identity still rests on the
-out-of-band fingerprint check (see :func:`hushbox_core.fingerprint_for_pubkey`);
+out-of-band fingerprint check (see :func:`nullgis_core.fingerprint_for_pubkey`);
 a scanner must treat the result like a manually entered key, unverified.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ from .errors import InvalidQrPayload, UnsupportedQrPayload
 VERSION = 1
 TYPE_CONTACT = "contact"
 # Reserved: named so a scanner can say "not supported yet" rather than
-# "not a Hushbox code". Not accepted until they are specified.
+# "not a NULLGIS code". Not accepted until they are specified.
 RESERVED_TYPES = frozenset({"invite", "message"})
 
 # Largest QR code (version 40, level L) holds 2953 bytes in byte mode; nothing
@@ -124,18 +124,18 @@ def contact_payload(public_key: str, relay_url: str = "") -> str:
 def parse(text: str) -> ContactCard:
     """Parse and validate scanned QR text.
 
-    :raises InvalidQrPayload: not a Hushbox QR code, or malformed fields.
-    :raises UnsupportedQrPayload: a Hushbox code of a newer version or of a
+    :raises InvalidQrPayload: not a NULLGIS QR code, or malformed fields.
+    :raises UnsupportedQrPayload: a NULLGIS code of a newer version or of a
         type this release does not handle (including the reserved types).
     """
     if not isinstance(text, str) or len(text) > MAX_PAYLOAD_CHARS:
-        raise InvalidQrPayload("To nie jest kod QR Hushbox.")
+        raise InvalidQrPayload("To nie jest kod QR NULLGIS.")
     try:
         data = json.loads(text)
     except (json.JSONDecodeError, RecursionError) as exc:
-        raise InvalidQrPayload("To nie jest kod QR Hushbox.") from exc
+        raise InvalidQrPayload("To nie jest kod QR NULLGIS.") from exc
     if not isinstance(data, dict) or "v" not in data:
-        raise InvalidQrPayload("To nie jest kod QR Hushbox.")
+        raise InvalidQrPayload("To nie jest kod QR NULLGIS.")
 
     version = data["v"]
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:

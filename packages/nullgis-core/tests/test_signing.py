@@ -5,7 +5,7 @@ import pytest
 from nacl.public import PrivateKey
 from nacl.signing import SigningKey
 
-from hushbox_core import EncryptionManager, HushboxError, SignatureError, signing
+from nullgis_core import EncryptionManager, NullgisError, SignatureError, signing
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ class TestDerivation:
         """Other clients can reimplement it with any standard BLAKE2b."""
         import hashlib
         seed = hashlib.blake2b(b"signing-key/v1", digest_size=32, key=bytes(sk),
-                               person=b"hushbox:ed25519:").digest()
+                               person=b"nullgis:ed25519:").digest()
         assert bytes(signing.derive_signing_key(sk)) == bytes(SigningKey(seed))
 
     def test_rejects_wrong_length(self):
@@ -49,7 +49,7 @@ class TestDerivation:
 
 
 # v1 derivation for the X25519 key bytes 0x00..0x1f, pinned on purpose.
-KNOWN_VERIFY_KEY = "jg5yMAWIfKyZa3F4HT2Oh1tUfhbD82TB3JXN1ydSIrQ="
+KNOWN_VERIFY_KEY = "zghEeNjgBJUk+dso+v+Uv15AQisw7Xh+AhOIWf/EvCQ="
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -145,8 +145,8 @@ class TestVerifyKeyEncoding:
             with pytest.raises(SignatureError):
                 signing.decode_verify_key(variant)
 
-    def test_error_is_a_hushbox_error(self):
-        assert issubclass(SignatureError, HushboxError)
+    def test_error_is_a_nullgis_error(self):
+        assert issubclass(SignatureError, NullgisError)
 
 
 # ─────────────────────────────────────────────────────────────────

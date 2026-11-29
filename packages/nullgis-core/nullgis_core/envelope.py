@@ -12,7 +12,7 @@ rejected.
 Wire format (the whole thing is standard base64 for transport)::
 
     offset  len  field
-    0       4    magic   = b"HBM1"   (format family; the version byte follows)
+    0       4    magic   = b"NGM1"   (format family; the version byte follows)
     4       1    version = 3
     5       ..   Box(nonce || ciphertext)   X25519 + XSalsa20-Poly1305
 
@@ -43,16 +43,16 @@ need no guessing from the body, and an older client can reject a type it does
 not know instead of showing it as text. It sits inside the ciphertext: the
 relay must not learn which deliveries are, say, read receipts.
 
-Values 1–127 are defined by hushbox-core (every client must handle or reject
+Values 1–127 are defined by nullgis-core (every client must handle or reject
 them); 128–255 are free for application-specific content and opaque to the
 core; 0 is invalid. Only core-defined types listed in :class:`MessageType`
 and application types are accepted when opening; any other value raises
-:class:`~hushbox_core.errors.UnsupportedMessageType`.
+:class:`~nullgis_core.errors.UnsupportedMessageType`.
 
 File packages (:attr:`MessageType.FILE_PACKAGE`) are stored objects rather
 than messages: they are opened with :func:`open_envelope` but are not subject
 to the replay register or the receive window, and the message path of
-:class:`~hushbox_core.EncryptionManager` refuses them. The type binds that
+:class:`~nullgis_core.EncryptionManager` refuses them. The type binds that
 distinction cryptographically, so a package cannot be passed off as a message
 (and replayed without limits) or the other way round.
 
@@ -64,7 +64,7 @@ sealed under another version without detection.
 
 The message ID and the timestamp are inside the ciphertext, so the relay sees
 neither. Only the 5-byte header is visible, which tells an observer that the
-blob is a Hushbox message — the relay knows that anyway.
+blob is a NULLGIS message — the relay knows that anyway.
 
 Replay protection (:class:`ReplayStore`) is local to the receiving device: a
 message is accepted once per ``(sender, message ID)`` within the time window.
@@ -101,7 +101,7 @@ from .errors import (
     UnsupportedMessageType,
 )
 
-MAGIC = b"HBM1"
+MAGIC = b"NGM1"
 VERSION = 3
 _HEADER = struct.Struct(">4sB")                 # magic, version
 HEADER = _HEADER.pack(MAGIC, VERSION)
@@ -131,7 +131,7 @@ Clock = Callable[[], float]
 
 
 class MessageType(IntEnum):
-    """Content types defined by hushbox-core (1–127)."""
+    """Content types defined by nullgis-core (1–127)."""
 
     TEXT = 1
     """UTF-8 text meant to be shown to the user."""
@@ -173,7 +173,7 @@ class EncryptedMessage:
 @dataclass(frozen=True)
 class DecryptedMessage:
     """An authentic envelope. From the message path of
-    :class:`~hushbox_core.EncryptionManager` it is also fresh and not seen
+    :class:`~nullgis_core.EncryptionManager` it is also fresh and not seen
     before."""
 
     text: str
@@ -286,7 +286,7 @@ def open_envelope(
     decrypts with the same pair key (reflection, see the module docstring).
 
     :param allowed_types: if given, any other content type raises
-        :class:`~hushbox_core.errors.UnexpectedMessageType` (checked after
+        :class:`~nullgis_core.errors.UnexpectedMessageType` (checked after
         authentication, so it cannot be used to probe keys).
     :raises InvalidCiphertextFormat: not base64, no envelope header (for
         example a 0.4.0 ciphertext) or truncated.
@@ -303,19 +303,19 @@ def open_envelope(
     if raw[: len(MAGIC)] != MAGIC:
         raise InvalidCiphertextFormat(
             "Szyfrogram nie ma nagłówka koperty — pochodzi z wersji sprzed "
-            "0.5.0 albo nie jest wiadomością Hushbox."
+            "0.5.0 albo nie jest wiadomością NULLGIS."
         )
     if len(raw) < _HEADER.size:
         raise InvalidCiphertextFormat("Szyfrogram jest obcięty.")
     _, version = _HEADER.unpack(raw[: _HEADER.size])
     if version > VERSION:
         raise UnsupportedMessageFormat(
-            f"Wiadomość w formacie {version}; ta wersja hushbox-core obsługuje "
+            f"Wiadomość w formacie {version}; ta wersja nullgis-core obsługuje "
             f"tylko format {VERSION}. Zaktualizuj aplikację."
         )
     if version != VERSION:
         raise UnsupportedMessageFormat(
-            f"Wiadomość w starszym formacie {version}; ta wersja hushbox-core "
+            f"Wiadomość w starszym formacie {version}; ta wersja nullgis-core "
             f"obsługuje tylko format {VERSION}. Nadawca musi zaktualizować aplikację."
         )
     if len(raw) < _HEADER.size + _MIN_BOX_SIZE:
@@ -414,7 +414,7 @@ class ReplayStore(Protocol):
     """Remembers which ``(sender, message ID)`` pairs were already accepted.
 
     ``sender`` is an opaque string chosen by the caller;
-    :class:`~hushbox_core.EncryptionManager` uses the sender's ``pubkey_hash``,
+    :class:`~nullgis_core.EncryptionManager` uses the sender's ``pubkey_hash``,
     so renaming a contact does not reset its history.
 
     Implementations must be safe to call from several threads. Whether they
@@ -472,7 +472,7 @@ class MemoryReplayStore:
 class JsonFileReplayStore(MemoryReplayStore):
     """Store persisted as a JSON file, rewritten atomically on every change.
 
-    A reference implementation for :class:`~hushbox_core.EncryptionManager`.
+    A reference implementation for :class:`~nullgis_core.EncryptionManager`.
 
     **One process per file.** The register lives in memory and the whole
     file is rewritten on every change, so two processes using the same file

@@ -22,7 +22,7 @@ from .relay_auth import (
     send_message,
 )
 from .errors import (
-    HushboxError,
+    NullgisError,
     KeyStoreError,
     PassphraseRequired,
     InvalidPassphrase,
@@ -60,7 +60,7 @@ __all__ = [
     "EncryptedMessage", "DecryptedMessage", "MessageType",
     "ReplayStore", "MemoryReplayStore", "JsonFileReplayStore",
     # wyjątki domenowe
-    "HushboxError",
+    "NullgisError",
     "KeyStoreError", "PassphraseRequired", "InvalidPassphrase",
     "UnsupportedKeyFormat",
     "ContactError", "KeyConflictError", "FingerprintMismatch",

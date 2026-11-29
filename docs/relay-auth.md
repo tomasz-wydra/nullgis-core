@@ -1,10 +1,10 @@
-# Relay protocol and mailbox authentication (`hushbox-relay-auth-v1`)
+# Relay protocol and mailbox authentication (`nullgis-relay-auth-v1`)
 
-This document specifies, from the client's point of view, how a Hushbox client talks to a relay: sending messages, authenticating to its own mailbox, long-polling and acknowledging. It is the contract implemented by `hushbox_core.relay_auth`. Anyone writing another client (mobile, web, a different language) should be able to interoperate with a Hushbox relay using only this document.
+This document specifies, from the client's point of view, how a NULLGIS client talks to a relay: sending messages, authenticating to its own mailbox, long-polling and acknowledging. It is the contract implemented by `nullgis_core.relay_auth`. Anyone writing another client (mobile, web, a different language) should be able to interoperate with a NULLGIS relay using only this document.
 
 Server internals (storage, rate-limit values, deployment, proxies) are out of scope. The reference relay is not part of this repository.
 
-Status: protocol version 1, as implemented in `hushbox-core` 0.8.0 and later. This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
+Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later. This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -18,10 +18,10 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 - A session for mailbox A gives no access to mailbox B (403).
 
 **Not protected (by design)**
-- Message *content* is protected by end-to-end encryption (see the message envelope in `hushbox_core.envelope`), not by this protocol. The relay still sees metadata: sender and recipient mailbox ids, sizes and timing. A malicious relay operator can still read, delete or withhold the encrypted blobs.
+- Message *content* is protected by end-to-end encryption (see the message envelope in `nullgis_core.envelope`), not by this protocol. The relay still sees metadata: sender and recipient mailbox ids, sizes and timing. A malicious relay operator can still read, delete or withhold the encrypted blobs.
 - The session token is a bearer credential. Whoever obtains it has the mailbox's rights until the session expires or is revoked. TLS terminators in front of the relay see tokens and metadata in clear.
 - Challenge-response is not multi-factor authentication. It does not protect against a compromised device.
-- The `from` field of `POST /messages` is a sender **claim**, not authenticated by the relay. Receivers authenticate the sender cryptographically when decrypting the envelope: since envelope v3 (`hushbox-core` 0.10.0) the authenticated sender public key inside it must equal the expected contact's key. A `Box` alone does not prove the direction (both parties share one key), so clients MUST check that field; an envelope v2 opened by a 0.9.x client could be the receiver's own message reflected back.
+- The `from` field of `POST /messages` is a sender **claim**, not authenticated by the relay. Receivers authenticate the sender cryptographically when decrypting the envelope: since envelope v3 (`nullgis-core` 0.10.0) the authenticated sender public key inside it must equal the expected contact's key. A `Box` alone does not prove the direction (both parties share one key), so clients MUST check that field; an envelope v2 opened by a 0.9.x client could be the receiver's own message reflected back.
 
 ---
 
@@ -34,7 +34,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 Because the mailbox id hashes the text, exactly one encoding of a key is valid. Base64URL, missing padding, whitespace or non-zero trailing bits would address a different mailbox and are rejected by the relay (400).
 
-Clients MUST therefore store and hash only the canonical spelling. A key entered by a user (pasted from e-mail or SMS) SHOULD have whitespace removed and anything else outside the base64 alphabet rejected, and is then re-encoded canonically before it is stored or hashed. Otherwise a stray newline silently sends messages to a mailbox nobody reads. The reference client does this in `hushbox_core.keys` since 0.10.0.
+Clients MUST therefore store and hash only the canonical spelling. A key entered by a user (pasted from e-mail or SMS) SHOULD have whitespace removed and anything else outside the base64 alphabet rejected, and is then re-encoded canonically before it is stored or hashed. Otherwise a stray newline silently sends messages to a mailbox nobody reads. The reference client does this in `nullgis_core.keys` since 0.10.0.
 
 Test vectors:
 
@@ -113,7 +113,7 @@ The plaintext inside the sealed box is a UTF-8 JSON object:
 
 ```json
 {
-  "protocol": "hushbox-relay-auth-v1",
+  "protocol": "nullgis-relay-auth-v1",
   "purpose": "mailbox-session",
   "relay_audience": "https://relay.example.com",
   "challenge_id": "<same value as in the HTTP response>",
@@ -130,7 +130,7 @@ The plaintext inside the sealed box is a UTF-8 JSON object:
 The client sends the secret back **only if all** of the following hold. Otherwise it MUST NOT call `/auth/verify` and MUST NOT reveal anything about the decrypted content:
 
 1. the sealed box opens with the client's own private key and contains a JSON object;
-2. `protocol == "hushbox-relay-auth-v1"` and `purpose == "mailbox-session"`;
+2. `protocol == "nullgis-relay-auth-v1"` and `purpose == "mailbox-session"`;
 3. `relay_audience` equals the audience computed from the client's configuration (section 3);
 4. `challenge_id` equals the `challenge_id` of the HTTP response that carried this challenge;
 5. `recipient_hash` equals the mailbox id of the client's own public key;
@@ -210,10 +210,10 @@ A failed acknowledgement is not fatal: the message is already stored, and on red
 | 3xx | error; never follow |
 | insecure URL (section 4) | send nothing; wait long and tell the user |
 
-Relays send `WWW-Authenticate: Bearer realm="hushbox-relay"` with 401 and `Cache-Control: no-store` on `/auth/*` and `/messages*`.
+Relays send `WWW-Authenticate: Bearer realm="nullgis-relay"` with 401 and `Cache-Control: no-store` on `/auth/*` and `/messages*`.
 
 ---
 
 ## 8. Versioning
 
-The protocol is identified by the `protocol` field of the challenge document. A future incompatible version will use a new value (for example `hushbox-relay-auth-v2`). Clients MUST reject challenges with a protocol they do not implement.
+The protocol is identified by the `protocol` field of the challenge document. A future incompatible version will use a new value (for example `nullgis-relay-auth-v2`). Clients MUST reject challenges with a protocol they do not implement.
