@@ -5,7 +5,7 @@ on: [push, pull_request]
 jobs:
 
   core:
-    name: hushbox-core
+    name: nullgis-core
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,6 +13,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -e "packages/hushbox-core[dev]"
+        run: pip install -e "packages/nullgis-core[dev]"
       - name: Test
-        run: pytest packages/hushbox-core/tests/ -v
+        run: pytest packages/nullgis-core/tests/ -v

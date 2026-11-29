@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Relay client with mailbox authentication (``hushbox-relay-auth-v1``).
+"""Relay client with mailbox authentication (``nullgis-relay-auth-v1``).
 
-A Hushbox relay is a store-and-forward mailbox server that never sees
+A NULLGIS relay is a store-and-forward mailbox server that never sees
 plaintext. Mailboxes are identified by ``pubkey_hash`` (SHA-256 of the
 recipient's base64 public key). Sending needs no credentials; reading and
 acknowledging a mailbox needs a session bound to it, obtained by proving
@@ -63,7 +63,7 @@ from .errors import (
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL = "hushbox-relay-auth-v1"
+PROTOCOL = "nullgis-relay-auth-v1"
 PURPOSE = "mailbox-session"
 
 LONG_POLL_TIMEOUT = 30       # seconds the relay may hold a poll open
@@ -107,7 +107,7 @@ ClientFactory = Callable[..., httpx.Client]
 
 def pubkey_to_hash(public_key_b64: str) -> str:
     """Mailbox id: SHA-256 hex over the canonical **base64 text** of a public
-    key (:func:`hushbox_core.keys.mailbox_id`).
+    key (:func:`nullgis_core.keys.mailbox_id`).
 
     Part of the wire protocol: hashing the raw 32 bytes, or another spelling
     of the same key, would address a different mailbox.

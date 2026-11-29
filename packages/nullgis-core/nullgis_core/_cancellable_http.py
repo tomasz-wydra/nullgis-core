@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cancellable HTTP for the relay poller thread, without abandoning requests.
 
-The API stays synchronous for :class:`~hushbox_core.relay_auth.RelaySession`.
+The API stays synchronous for :class:`~nullgis_core.relay_auth.RelaySession`.
 Internally one background thread per instance runs an event loop that owns a
 single ``httpx.AsyncClient``, so consecutive requests (login, long poll, ACK,
 next poll, logout) reuse a kept-alive connection instead of a new TCP and TLS

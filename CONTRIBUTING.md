@@ -1,6 +1,6 @@
-# Contributing to Hushbox
+# Contributing to NULLGIS
 
-Thanks for your interest in improving Hushbox. This document explains the one formal requirement for contributions and a few practical rules.
+Thanks for your interest in improving NULLGIS. This document explains the one formal requirement for contributions and a few practical rules.
 
 ## Developer Certificate of Origin (DCO)
 
@@ -34,7 +34,7 @@ Pull requests from forks are checked automatically by the **DCO** workflow. A pu
 
 ## Licensing of contributions
 
-Contributions are accepted under the license of the code they change ("inbound = outbound"). `packages/hushbox-core/` is licensed under the Apache License 2.0.
+Contributions are accepted under the license of the code they change ("inbound = outbound"). `packages/nullgis-core/` is licensed under the Apache License 2.0.
 
 Do not add code copied from projects under incompatible licenses (for example GPL code).
 
@@ -45,10 +45,10 @@ Do not report vulnerabilities in public issues or pull requests. Contact the mai
 ## Practical rules
 
 - Keep pull requests focused: one logical change per pull request.
-- Changes to the wire format, key file format or cryptography in `hushbox-core` need a short description of the reasoning and tests that cover the new behaviour.
+- Changes to the wire format, key file format or cryptography in `nullgis-core` need a short description of the reasoning and tests that cover the new behaviour.
 - Run the tests before opening a pull request:
 
   ```bash
-  pip install -e "packages/hushbox-core[dev]"
-  pytest packages/hushbox-core/tests/ -v
+  pip install -e "packages/nullgis-core[dev]"
+  pytest packages/nullgis-core/tests/ -v
   ```

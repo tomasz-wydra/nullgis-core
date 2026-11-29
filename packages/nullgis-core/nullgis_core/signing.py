@@ -7,7 +7,7 @@ fixed personalisation (domain separation)::
 
     seed = BLAKE2b-256(key = x25519_private_key,
                        data = b"signing-key/v1",
-                       person = b"hushbox:ed25519:")
+                       person = b"nullgis:ed25519:")
 
 Consequences, by design:
 
@@ -23,7 +23,7 @@ Signatures are detached Ed25519 signatures over a *context-bound* message, so a
 signature made for one purpose (say, an organisation certificate) can never be
 accepted for another (say, a group header)::
 
-    signed bytes = b"HBS1" | len(context) (1 byte) | context (ASCII) | message
+    signed bytes = b"NGS1" | len(context) (1 byte) | context (ASCII) | message
 
 ``context`` is a short ASCII label, lowercase letters, digits and ``.-_:``,
 1–64 characters, chosen by the protocol that signs (for example
@@ -45,9 +45,9 @@ from nacl.signing import SigningKey, VerifyKey
 
 from .errors import SignatureError
 
-_PERSON = b"hushbox:ed25519:"           # exactly 16 bytes (BLAKE2b personal)
+_PERSON = b"nullgis:ed25519:"           # exactly 16 bytes (BLAKE2b personal)
 _DERIVATION_INPUT = b"signing-key/v1"
-_PREFIX = b"HBS1"
+_PREFIX = b"NGS1"
 SIGNATURE_SIZE = 64
 _CONTEXT_RE = re.compile(r"[a-z0-9._:-]{1,64}")
 

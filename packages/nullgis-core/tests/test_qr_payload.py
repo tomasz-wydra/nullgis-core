@@ -5,9 +5,9 @@ import json
 import pytest
 from nacl.public import PrivateKey
 
-from hushbox_core import (
+from nullgis_core import (
     ContactCard,
-    HushboxError,
+    NullgisError,
     InvalidQrPayload,
     QrPayloadError,
     UnsupportedQrPayload,
@@ -78,14 +78,14 @@ class TestParse:
         assert card.public_key == key
 
     def test_legacy_payload_without_version_is_rejected(self, key):
-        with pytest.raises(InvalidQrPayload, match="nie jest kod QR Hushbox"):
+        with pytest.raises(InvalidQrPayload, match="nie jest kod QR NULLGIS"):
             qr_payload.parse(_dump({"public_key": key}))
 
     @pytest.mark.parametrize("text", [
         "", "hello", "https://example.com", "[]", "null", "42", '"str"', "{",
         "[" * 10000,
     ])
-    def test_not_a_hushbox_code(self, text):
+    def test_not_a_nullgis_code(self, text):
         with pytest.raises(InvalidQrPayload):
             qr_payload.parse(text)
 
@@ -127,7 +127,7 @@ class TestParse:
     def test_errors_share_a_base(self):
         assert issubclass(InvalidQrPayload, QrPayloadError)
         assert issubclass(UnsupportedQrPayload, QrPayloadError)
-        assert issubclass(QrPayloadError, HushboxError)
+        assert issubclass(QrPayloadError, NullgisError)
 
 
 class TestPublicKeyField:

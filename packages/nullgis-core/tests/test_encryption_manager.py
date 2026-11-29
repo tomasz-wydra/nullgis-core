@@ -11,7 +11,7 @@ from pathlib import Path
 from nacl.public import PrivateKey
 from nacl.encoding import Base64Encoder
 
-from hushbox_core import (
+from nullgis_core import (
     EncryptionManager,
     ContactInfo,
     DecryptionError,
@@ -387,7 +387,7 @@ class TestPrivateKeyAtRest:
     def test_out_of_range_kdf_params_are_rejected_before_kdf(self, ops, mem, passphrase):
         """Nagłówek jest niepodpisany: podmieniony plik nie może zażądać
         gigabajtów pamięci ani milionów iteracji, i nie wywołuje promptu."""
-        from hushbox_core import UnsupportedKeyFormat
+        from nullgis_core import UnsupportedKeyFormat
         sealed = keyfile.seal(bytes(PrivateKey.generate()), "haslo",
                               opslimit=keyfile.MIN_SEAL_OPSLIMIT,
                               memlimit=keyfile.MIN_SEAL_MEMLIMIT)
@@ -415,7 +415,7 @@ class TestPrivateKeyAtRest:
         (keyfile.MIN_SEAL_OPSLIMIT, keyfile.MAX_MEMLIMIT + 1024),
     ])
     def test_seal_refuses_params_outside_range(self, ops, mem):
-        from hushbox_core import UnsupportedKeyFormat
+        from nullgis_core import UnsupportedKeyFormat
         with pytest.raises(UnsupportedKeyFormat):
             keyfile.seal(bytes(PrivateKey.generate()), "haslo", opslimit=ops, memlimit=mem)
 
@@ -557,7 +557,7 @@ class TestDecryptionErrors:
         assert issubclass(InvalidCiphertextFormat, DecryptionError)
 
     def test_no_nacl_exception_leaks_to_caller(self, alice, bob):
-        """Żaden wyjątek PyNaCl nie może wyciec poza hushbox_core."""
+        """Żaden wyjątek PyNaCl nie może wyciec poza nullgis_core."""
         from nacl.exceptions import CryptoError
         alice.add_contact("Bob", bob.export_public_key())
         bob.add_contact("Alice", alice.export_public_key())

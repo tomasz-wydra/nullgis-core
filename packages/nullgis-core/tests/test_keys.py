@@ -1,11 +1,11 @@
-"""Public key spelling and the relay mailbox id (hushbox_core.keys)."""
+"""Public key spelling and the relay mailbox id (nullgis_core.keys)."""
 import base64
 import hashlib
 
 import pytest
 from nacl.public import PrivateKey
 
-from hushbox_core import keys, pubkey_to_hash
+from nullgis_core import keys, pubkey_to_hash
 
 
 @pytest.fixture

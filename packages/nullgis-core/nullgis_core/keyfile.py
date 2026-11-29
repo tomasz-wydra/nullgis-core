@@ -8,7 +8,7 @@ pełną kompatybilność wstecz: pliki bez nagłówka są nadal czytane jako leg
 Format v1 (chroniony hasłem)::
 
     offset  len  pole
-    0       4    magic  = b"HBK1"
+    0       4    magic  = b"NGK1"
     4       1    wersja = 1
     5       4    opslimit (uint32 big-endian)
     9       4    memlimit (uint32 big-endian)
@@ -40,7 +40,7 @@ from .errors import (
     UnsupportedKeyFormat,
 )
 
-MAGIC = b"HBK1"
+MAGIC = b"NGK1"
 VERSION = 1
 _HEADER = struct.Struct(">4sBII")          # magic, wersja, opslimit, memlimit
 _HEADER_LEN = _HEADER.size + argon2id.SALTBYTES
@@ -73,7 +73,7 @@ def path_is_encrypted(path: str | os.PathLike[str]) -> bool:
     """Sprawdź *bez* podawania hasła, czy plik klucza wymaga hasła.
 
     Pozwala warstwie UI zdecydować, czy pokazać prompt o hasło, jeszcze przed
-    konstrukcją :class:`~hushbox_core.EncryptionManager`.
+    konstrukcją :class:`~nullgis_core.EncryptionManager`.
     """
     p = Path(path)
     if not p.exists():
@@ -146,7 +146,7 @@ def unseal(data: bytes, passphrase: str | None) -> bytes:
     _, version, opslimit, memlimit = _HEADER.unpack(data[: _HEADER.size])
     if version != VERSION:
         raise UnsupportedKeyFormat(
-            f"Plik klucza w wersji {version}; ta wersja hushbox-core obsługuje "
+            f"Plik klucza w wersji {version}; ta wersja nullgis-core obsługuje "
             f"tylko wersję {VERSION}. Zaktualizuj aplikację."
         )
     # Przed pytaniem o hasło: plik, którego i tak nie otworzymy, nie powinien

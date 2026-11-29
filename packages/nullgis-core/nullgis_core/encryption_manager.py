@@ -27,17 +27,17 @@ DWA RÓŻNE SKRÓTY KLUCZA PUBLICZNEGO — nie mieszać:
     Liczona nad materiałem klucza, a nie nad jego transportowym kodowaniem,
     więc pozostaje stabilna niezależnie od wariantu base64.
 
-Ochrona klucza prywatnego: patrz :mod:`hushbox_core.keyfile`. Hasło jest
+Ochrona klucza prywatnego: patrz :mod:`nullgis_core.keyfile`. Hasło jest
 opcjonalne — pliki legacy (surowe 32 bajty) są nadal wczytywane, żeby nie
 zepsuć istniejących instalacji.
 
 Message format: every message is a versioned envelope with a content type,
 the sender's public key, a message ID and a sender timestamp inside the
-ciphertext (see :mod:`hushbox_core.envelope`). Opening checks that the sender
+ciphertext (see :mod:`nullgis_core.envelope`). Opening checks that the sender
 key is the contact's, so our own message reflected back is rejected. ``decrypt``/``decrypt_message`` accept a
 message once per sender and message ID, within the receive window; seen IDs
 are kept in ``seen_messages.json`` next to the key unless another
-:class:`~hushbox_core.envelope.ReplayStore` is passed in. File packages go
+:class:`~nullgis_core.envelope.ReplayStore` is passed in. File packages go
 through :meth:`EncryptionManager.open_package` instead, without those checks.
 """
 from __future__ import annotations
@@ -115,7 +115,7 @@ class ContactInfo:
         """SHA-256 klucza publicznego (base64) — identyfikator w relay.
 
         Hashowany jest kanoniczny string base64, NIE surowe bajty
-        (:func:`hushbox_core.keys.mailbox_id`). Patrz docstring modułu.
+        (:func:`nullgis_core.keys.mailbox_id`). Patrz docstring modułu.
         """
         return keys.mailbox_id(self.public_key)
 
@@ -164,11 +164,11 @@ class EncryptionManager:
             changes (lost contacts, replayable messages).
         :param passphrase: hasło do klucza prywatnego. Wymagane tylko wtedy, gdy
             plik klucza jest chroniony hasłem — sprawdź to bez hasła przez
-            :func:`hushbox_core.keyfile.path_is_encrypted`. Jeśli podane przy
+            :func:`nullgis_core.keyfile.path_is_encrypted`. Jeśli podane przy
             pierwszym uruchomieniu, nowo wygenerowany klucz zostanie od razu
             zapisany w formie zaszyfrowanej.
         :param replay_store: register of accepted message IDs. Defaults to
-            :class:`~hushbox_core.envelope.JsonFileReplayStore` in
+            :class:`~nullgis_core.envelope.JsonFileReplayStore` in
             ``data_dir/seen_messages.json``.
         :param max_message_age: reject messages older than this (seconds).
         :param max_clock_skew: reject messages dated further than this in the
@@ -193,7 +193,7 @@ class EncryptionManager:
 
         self.private_key = self._load_or_generate_private_key(passphrase)
         self.public_key  = self.private_key.public_key
-        # Ed25519 key derived from the X25519 key (hushbox_core.signing).
+        # Ed25519 key derived from the X25519 key (nullgis_core.signing).
         self.signing_key = signing.derive_signing_key(self.private_key)
         self.contacts: dict[str, ContactInfo] = self._load_contacts()
 
@@ -251,7 +251,7 @@ class EncryptionManager:
 
     def sign(self, context: str, message: bytes) -> bytes:
         """Detached Ed25519 signature bound to ``context``
-        (see :mod:`hushbox_core.signing`)."""
+        (see :mod:`nullgis_core.signing`)."""
         return signing.sign(self.signing_key, context, message)
 
     def my_pubkey_hash(self) -> str:
@@ -292,7 +292,7 @@ class EncryptionManager:
 
         :param allow_key_change: jeśli kontakt o tej nazwie już istnieje z
             **innym** kluczem publicznym, domyślnie podnosimy
-            :class:`~hushbox_core.errors.KeyConflictError` zamiast po cichu
+            :class:`~nullgis_core.errors.KeyConflictError` zamiast po cichu
             nadpisać klucz. Ciche nadpisanie było wektorem MITM: złośliwe
             oprogramowanie lub przejęty relay mogły podstawić własny klucz przy
             "aktualizacji" kontaktu. Ustaw ``True`` tylko po świadomej decyzji
@@ -433,7 +433,7 @@ class EncryptionManager:
                 *, type: int = MessageType.TEXT) -> str:  # noqa: A002
         """Encrypt for a contact; returns the base64 envelope.
 
-        :param type: content type (:class:`~hushbox_core.envelope.MessageType`
+        :param type: content type (:class:`~nullgis_core.envelope.MessageType`
             or an application type 128–255). Defaults to text.
         """
         return self.encrypt_message(contact_name, plaintext, type=type).ciphertext

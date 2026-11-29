@@ -6,7 +6,7 @@ import threading
 import pytest
 from nacl.public import Box, PrivateKey
 
-from hushbox_core import (
+from nullgis_core import (
     DecryptedMessage,
     MessageType,
     UnexpectedMessageType,
@@ -108,7 +108,7 @@ class TestWireFormat:
     def test_header_is_magic_and_version(self, keys):
         sealed = envelope.seal(*keys[0], "hi", clock=FakeClock())
         raw = _raw(sealed.ciphertext)
-        assert raw[:4] == b"HBM1"
+        assert raw[:4] == b"NGM1"
         assert raw[4] == 3
 
     def test_roundtrip_carries_id_and_timestamp(self, keys):
@@ -181,14 +181,14 @@ class TestRejectedInputs:
 
     def test_v2_envelope_from_0_6_to_0_9_is_rejected(self, keys):
         """v2 (0.6.0-0.9.x) had no sender key and never shipped in a client."""
-        v2_header = b"HBM1\x02"
+        v2_header = b"NGM1\x02"
         inner = v2_header + b"\x01" + b"\x00" * 16 + NOW_MS.to_bytes(8, "big") + b"x"
         with pytest.raises(UnsupportedMessageFormat, match="starszym"):
             envelope.open_envelope(*keys[1], _forge(keys[0], inner, outer=v2_header))
 
     def test_v1_envelope_from_0_5_is_rejected(self, keys):
-        """v1 (hushbox-core 0.5.0) never shipped in a client; not accepted."""
-        v1_header = b"HBM1\x01"
+        """v1 (nullgis-core 0.5.0) never shipped in a client; not accepted."""
+        v1_header = b"NGM1\x01"
         inner = v1_header + b"\x00" * 16 + NOW_MS.to_bytes(8, "big") + b"x"
         with pytest.raises(UnsupportedMessageFormat, match="starszym"):
             envelope.open_envelope(*keys[1], _forge(keys[0], inner, outer=v1_header))
@@ -224,7 +224,7 @@ class TestRejectedInputs:
 
     def test_inner_header_must_match_outer(self, keys):
         """A payload sealed under another version cannot be relabelled."""
-        inner = _inner(header=b"HBM1\x04")
+        inner = _inner(header=b"NGM1\x04")
         with pytest.raises(DecryptionError, match="Nagłówek"):
             envelope.open_envelope(*keys[1], _forge(keys[0], inner))
 
@@ -307,7 +307,7 @@ class TestRejectedInputs:
         except DecryptionError:
             pass
         except CryptoError:
-            pytest.fail("CryptoError leaked out of hushbox_core")
+            pytest.fail("CryptoError leaked out of nullgis_core")
 
 
 # ─────────────────────────────────────────────────────────────────

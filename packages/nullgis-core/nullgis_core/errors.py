@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Wyjątki domenowe hushbox-core.
+"""Wyjątki domenowe nullgis-core.
 
 Warstwa UI powinna łapać wyłącznie te wyjątki i nigdy nie eksponować
 wewnętrznych śladów stosu PyNaCl użytkownikowi. Każdy wyjątek kryptograficzny
@@ -8,13 +8,13 @@ z ``nacl`` jest tłumaczony na jeden z poniższych typów.
 from __future__ import annotations
 
 
-class HushboxError(Exception):
-    """Wspólna baza dla wszystkich błędów hushbox-core."""
+class NullgisError(Exception):
+    """Wspólna baza dla wszystkich błędów nullgis-core."""
 
 
 # ── klucz prywatny / passphrase ────────────────────────────────────
 
-class KeyStoreError(HushboxError):
+class KeyStoreError(NullgisError):
     """Problem z plikiem klucza prywatnego na dysku."""
 
 
@@ -33,7 +33,7 @@ class UnsupportedKeyFormat(KeyStoreError):
 
 # ── kontakty / tożsamość ──────────────────────────────────────────
 
-class ContactError(HushboxError):
+class ContactError(NullgisError):
     """Problem z kontaktem lub jego kluczem publicznym."""
 
 
@@ -60,7 +60,7 @@ class FingerprintMismatch(ContactError):
 
 # ── szyfrowanie / deszyfrowanie ───────────────────────────────────
 
-class DecryptionError(HushboxError):
+class DecryptionError(NullgisError):
     """Nie udało się odszyfrować wiadomości.
 
     Obejmuje zarówno niepoprawny base64, jak i nieudaną weryfikację
@@ -99,7 +99,7 @@ class ReplayedMessage(DecryptionError):
 
 # ── relay ─────────────────────────────────────────────────────────
 
-class RelayError(HushboxError):
+class RelayError(NullgisError):
     """Common base for relay communication problems."""
 
 
@@ -143,25 +143,25 @@ class LocalDeliveryError(RelayError):
 
 # ── signatures ────────────────────────────────────────────────────
 
-class SignatureError(HushboxError):
+class SignatureError(NullgisError):
     """A signature or signing key is invalid or does not verify."""
 
 
 # ── QR codes ──────────────────────────────────────────────────────
 
-class QrPayloadError(HushboxError):
+class QrPayloadError(NullgisError):
     """A scanned QR code cannot be used."""
 
 
 class InvalidQrPayload(QrPayloadError):
-    """Not a Hushbox QR code, or its fields are malformed."""
+    """Not a NULLGIS QR code, or its fields are malformed."""
 
 
 class UnsupportedQrPayload(QrPayloadError):
-    """A Hushbox QR code of a newer version or an unsupported type."""
+    """A NULLGIS QR code of a newer version or an unsupported type."""
 
 
 # ── local state ───────────────────────────────────────────────────
 
-class ReplayStoreError(HushboxError):
+class ReplayStoreError(NullgisError):
     """The local register of received messages cannot be read or written."""

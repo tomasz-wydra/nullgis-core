@@ -1,16 +1,16 @@
-# Hushbox 🔐
+# NULLGIS core 🔐
 
 Open-source end-to-end encryption core used by [NULLGIS](https://nullgis.com). NaCl/Curve25519 keys, no accounts. The relay that carries messages is blind to their content.
 
-This repository contains **`hushbox-core`**, the public, auditable part of the system: key management, the private key file format, the message envelope, contact verification and the relay client with mailbox authentication. Applications, the relay server and storage of chat history are not part of this repository.
+This repository contains **`nullgis-core`**, the public, auditable part of the system: key management, the private key file format, the message envelope, contact verification and the relay client with mailbox authentication. Applications, the relay server and storage of chat history are not part of this repository.
 
 ## Structure
 
 ```
-hushbox/
+nullgis-core/
 └── packages/
-    └── hushbox-core/                   # E2E crypto core — Apache-2.0
-        ├── hushbox_core/
+    └── nullgis-core/                   # E2E crypto core — Apache-2.0
+        ├── nullgis_core/
         │   ├── encryption_manager.py   # NaCl keypairs, contacts, encrypt/decrypt, TOFU
         │   ├── keyfile.py              # Versioned private key file (Argon2id + SecretBox)
         │   ├── envelope.py             # Versioned message envelope, replay protection
@@ -36,15 +36,15 @@ Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox aut
 ## Development
 
 ```bash
-pip install -e "packages/hushbox-core[dev]"
-pytest packages/hushbox-core/tests/ -v
+pip install -e "packages/nullgis-core[dev]"
+pytest packages/nullgis-core/tests/ -v
 ```
 
-Usage examples are in [packages/hushbox-core/README.md](packages/hushbox-core/README.md).
+Usage examples are in [packages/nullgis-core/README.md](packages/nullgis-core/README.md).
 
 ## Historical demo
 
-Earlier versions of this repository also shipped a demo relay server (`hushbox-relay-api`) and a demo desktop client (`hushbox-web`). They are preserved under the tag [`legacy-0.3`](https://github.com/tomasz-wydra/hushbox/tree/legacy-0.3) for reference only. They are **unmaintained, not covered by the security policy and must not be deployed**; the legacy relay has no mailbox authentication.
+Earlier versions of this repository also shipped a demo relay server and a demo desktop client. They are preserved under the tag [`legacy-0.3`](https://github.com/tomasz-wydra/nullgis-core/tree/legacy-0.3) for reference only. They are **unmaintained, not covered by the security policy and must not be deployed**; the legacy relay has no mailbox authentication.
 
 ## Contributing
 
@@ -52,4 +52,4 @@ Contributions are welcome. Every commit must be signed off under the Developer C
 
 ## License
 
-`hushbox-core` is licensed under the **Apache License 2.0** (releases up to and including 0.3.0 were MIT). See [packages/hushbox-core/LICENSE](packages/hushbox-core/LICENSE).
+`nullgis-core` is licensed under the **Apache License 2.0** (releases up to and including 0.3.0 were MIT). See [packages/nullgis-core/LICENSE](packages/nullgis-core/LICENSE).

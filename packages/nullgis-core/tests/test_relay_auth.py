@@ -1,4 +1,4 @@
-"""Client side of ``hushbox-relay-auth-v1`` against a scripted fake relay.
+"""Client side of ``nullgis-relay-auth-v1`` against a scripted fake relay.
 
 The fake relay (``httpx.MockTransport``) speaks the protocol and can forge or
 tamper with challenge documents, answer 401/403/429/5xx, redirect, and serve
@@ -22,9 +22,9 @@ import pytest
 from nacl.encoding import Base64Encoder
 from nacl.public import PrivateKey, PublicKey, SealedBox
 
-from hushbox_core import (
+from nullgis_core import (
     AuthenticatedRelayTransport,
-    HushboxError,
+    NullgisError,
     LocalDeliveryError,
     RelayAuthError,
     RelayError,
@@ -90,7 +90,7 @@ class FakeRelay:
                 return httpx.Response(self.challenge_status, headers=headers, json={})
             cid = secrets.token_urlsafe(32)
             doc = {
-                "protocol": "hushbox-relay-auth-v1",
+                "protocol": "nullgis-relay-auth-v1",
                 "purpose": "mailbox-session",
                 "relay_audience": self.audience,
                 "challenge_id": cid,
@@ -199,7 +199,7 @@ class TestHelpers:
         for exc in (RelayAuthError, RelayPermissionError, RelayInsecureTransportError,
                     RelayRateLimited, RelayUnavailable, LocalDeliveryError):
             assert issubclass(exc, RelayError)
-        assert issubclass(RelayError, HushboxError)
+        assert issubclass(RelayError, NullgisError)
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -312,7 +312,7 @@ class TestSession:
         assert s.token() == token and fake.logins == 1
 
     @pytest.mark.parametrize("field,value", [
-        ("protocol", "hushbox-relay-auth-v2"),
+        ("protocol", "nullgis-relay-auth-v2"),
         ("purpose", "something-else"),
         ("relay_audience", "https://other-relay.test"),
         ("challenge_id", "B" * 43),
@@ -822,7 +822,7 @@ def test_requests_reuse_one_connection_on_a_real_socket(key):
 
 
 def test_close_stops_the_http_thread_and_refuses_requests(key):
-    from hushbox_core import RelayRequestStopped
+    from nullgis_core import RelayRequestStopped
     fake = FakeRelay(_pk(key))
     with _real_relay(fake) as url:
         s = RelaySession(url, key)
