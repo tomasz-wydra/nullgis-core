@@ -664,12 +664,6 @@ class TestJoinRequest:
         assert not org.is_join_request("")
         assert not org.is_join_request(None)
 
-    def test_token_hash(self):
-        token = org.new_id()
-        assert org.invite_token_hash(token) == org.invite_token_hash(token)
-        assert len(org.invite_token_hash(token)) == 32
-        with pytest.raises(ValueError):
-            org.invite_token_hash(b"short")
 
 
 class TestRenewal:

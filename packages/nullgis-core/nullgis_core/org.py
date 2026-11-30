@@ -117,10 +117,6 @@ MAX_INT = 2**53 - 1              # JSON integers every implementation reads exac
 
 MAX_NAME_CHARS = 128             # member name, title, group name
 MAX_ORG_NAME_CHARS = 200
-MAX_MEMBERS = 5000               # certificates in a directory
-MAX_REVOKED = 20000
-MAX_GROUPS = 1000
-MAX_GROUP_IDS = 5000             # member IDs listed in one group or ``senders``
 MAX_CERT_BYTES = 8 * 1024
 MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 8 * 1024
@@ -132,7 +128,6 @@ _REQUEST_MAGIC = b"NGR1"
 _REQUEST_VERSION = 1
 _BOX_PROOF_LABEL = b"nullgis:org-enroll:box-proof:v1:"
 _CONFIRMATION_LABEL = b"nullgis:org-enroll:confirmation-code:v1"
-_TOKEN_HASH_LABEL = b"nullgis:org-invite-token:v1"
 
 _KIND_JOIN = "join"
 _KIND_RENEW = "renew"
@@ -184,19 +179,6 @@ def canonical_json(value: object) -> bytes:
     ).encode("utf-8")
 
 
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _bad()
-        result[key] = value
-    return result
-
-
-def _reject_constant(_: str) -> object:
-    raise _bad()
-
-
 def _parse_canonical(text: str | bytes, max_bytes: int) -> dict:
     """Parse a document and require that it is already canonical."""
     if isinstance(text, str):
@@ -211,18 +193,13 @@ def _parse_canonical(text: str | bytes, max_bytes: int) -> dict:
     if len(raw) > max_bytes:
         raise _bad("Dokument organizacji jest za duży.")
     try:
-        data = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_no_duplicates,
-            parse_float=_reject_constant,
-            parse_constant=_reject_constant,
-        )
-    except InvalidOrgDocument:
-        raise
+        data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise _bad() from exc
     if not isinstance(data, dict):
         raise _bad()
+    # Re-encoding also rejects duplicate keys (json keeps the last one, so
+    # the bytes differ), floats, NaN and Infinity (_check_value).
     if canonical_json(data) != raw:
         raise _bad("Dokument organizacji nie jest w postaci kanonicznej.")
     return data
@@ -284,8 +261,8 @@ def _sorted_unique(values: Sequence, key=lambda item: item) -> None:
         raise _bad("Lista w dokumencie organizacji nie jest posortowana albo ma duplikaty.")
 
 
-def _id_list(value: object, max_items: int) -> tuple[bytes, ...]:
-    if not isinstance(value, list) or not value or len(value) > max_items:
+def _id_list(value: object) -> tuple[bytes, ...]:
+    if not isinstance(value, list) or not value:
         raise _bad()
     if not all(isinstance(item, str) for item in value):
         raise _bad()
@@ -813,12 +790,12 @@ def _group_from_dict(data: object) -> Group:
                 raise _bad()
             _sorted_unique(value)
             roles = tuple(value)
-        members = _id_list(raw["members"], MAX_GROUP_IDS) if "members" in raw else ()
+        members = _id_list(raw["members"]) if "members" in raw else ()
         senders = GroupSenders(roles=roles, members=members)
     return Group(
         group_id=_bin(data["group_id"], ID_SIZE),
         name=_text(data["name"], MAX_NAME_CHARS),
-        members=_id_list(data["members"], MAX_GROUP_IDS) if "members" in data else (),
+        members=_id_list(data["members"]) if "members" in data else (),
         all_members="all" in data,
         senders=senders,
     )
@@ -837,11 +814,7 @@ def _directory_from_dict(data: dict) -> Directory:
         raise _bad()
     _fields(policy, ("allow_external_contacts",))
     members, revoked, groups = data["members"], data["revoked"], data["groups"]
-    if not isinstance(members, list) or len(members) > MAX_MEMBERS:
-        raise _bad()
-    if not isinstance(revoked, list) or len(revoked) > MAX_REVOKED:
-        raise _bad()
-    if not isinstance(groups, list) or len(groups) > MAX_GROUPS:
+    if not all(isinstance(x, list) for x in (members, revoked, groups)):
         raise _bad()
     certs = tuple(_cert_from_dict(m) for m in members)
     revs = tuple(_revocation_from_dict(r) for r in revoked)
@@ -1141,13 +1114,6 @@ def confirmation_code(org_id_value: str, token: bytes, box_key: PublicKey | byte
     return f"{text[:3]}-{text[3:]}"
 
 
-def invite_token_hash(token: bytes) -> bytes:
-    """What the administrator stores instead of the invitation token."""
-    if len(token) != ID_SIZE:
-        raise ValueError("token must be 16 bytes")
-    return hashlib.sha256(_TOKEN_HASH_LABEL + bytes(token)).digest()
-
-
 def _proof_plaintext(kind: str, raw_org: bytes, sign_key: bytes, ref: bytes) -> bytes:
     return _BOX_PROOF_LABEL + kind.encode("ascii") + b":" + raw_org + sign_key + ref
 
@@ -1250,7 +1216,7 @@ def open_join_request(admin_private_key: PrivateKey, wire: str, *, org_id_value:
     Checks the signature by the requester's signing key, the proof that the
     requester holds the X25519 key, the organisation and the creation time.
     The token itself (known, unused, not expired) is the administrator's
-    application's check: compare :func:`invite_token_hash`.
+    application's check.
 
     :raises InvalidOrgDocument: not a join request or malformed.
     :raises UnsupportedOrgDocument: a newer request format.

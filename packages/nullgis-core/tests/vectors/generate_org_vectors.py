@@ -88,7 +88,6 @@ def build() -> dict:
         "directory_sha256": directory.digest.hex(),
         "invite_payload": qr_payload.invite_payload(invite),
         "invite_code": qr_payload.invite_code(invite),
-        "invite_token_hash": org.invite_token_hash(TOKEN).hex(),
         "confirmation_code": org.confirmation_code(
             invite.org_id, TOKEN, member.public_key, bytes(member_sign)),
         "directory_changed_body": org.directory_changed_body(invite.org_id, 1),

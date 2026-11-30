@@ -126,9 +126,9 @@ A device has one key and one certificate at a time. A person with two devices ha
 | `version` | ≥ 1; grows by at least 1 with every change |
 | `issued_at`, `expires_at` | `expires_at` > `issued_at`. The administrator's application re-signs the directory before it expires (default lifetime 7 days) |
 | `policy.allow_external_contacts` | whether members may keep manually added contacts outside the organisation (enforced by the member's application) |
-| `members` | at most 5000 certificates, sorted by `serial` |
-| `revoked` | at most 20000 entries, sorted by `serial`; `reason` is one of `device_replaced`, `key_compromise`, `left_organization`, `lost_device`, `other`. Entries for certificates that have lapsed MAY be dropped by the administrator |
-| `groups` | at most 1000, sorted by `group_id` ([section 6](#6-groups)) |
+| `members` | certificates, sorted by `serial` |
+| `revoked` | entries sorted by `serial`; `reason` is one of `device_replaced`, `key_compromise`, `left_organization`, `lost_device`, `other`. Entries for certificates that have lapsed MAY be dropped by the administrator |
+| `groups` | sorted by `group_id` ([section 6](#6-groups)) |
 
 Maximum encoded size: 8 MiB (a certificate is about 570 bytes, so 200 members are about 115 KB).
 
@@ -186,7 +186,7 @@ A key change of an organisation member is confirmed by the organisation and SHOU
   "senders": { "members": ["<member_id>"], "roles": ["admin"] } }
 ```
 
-- Exactly one of `members` (1–5000 sorted, unique `member_id` values) or `"all": true` (every active member, without a list).
+- Exactly one of `members` (non-empty, sorted, unique `member_id` values) or `"all": true` (every active member, without a list).
 - `name`: 1–128 characters.
 - Groups list `member_id` values, not keys or serials: a member's key change needs no group change, and a revoked or lapsed certificate simply drops out of the recipients. A listed `member_id` need not currently have a certificate.
 - `senders` is optional. Without it, every group member may write to the group. With it, the sender MUST hold an active certificate whose `role` is in `senders.roles` or whose `member_id` is in `senders.members` (at least one of the two lists, each non-empty, sorted, unique). A sender listed in `senders` need not be a group member (for example security writing to an operations team).
@@ -242,7 +242,7 @@ The administrator MUST:
 1. open the sealed box and check that it is canonical, `v` is 1 and `kind` is `join`;
 2. check `org_id`, the signature with `sign_key`, and `box_proof` (open it with its own X25519 secret and `box_key`, compare in constant time);
 3. reject a request whose `created_at` is more than 10 minutes in the future;
-4. check that the token belongs to an open invitation that is not expired and not used, comparing `SHA-256("nullgis:org-invite-token:v1" | token)` (the administrator stores only this hash), and mark it used. Requests with unknown, used or expired tokens SHOULD be dropped silently (and counted), so spam to the administrator's mailbox achieves nothing.
+4. check that the token belongs to an open invitation that is not expired and not used, and mark it used. The administrator's application SHOULD store only a hash of the token. Requests with unknown, used or expired tokens SHOULD be dropped silently (and counted), so spam to the administrator's mailbox achieves nothing.
 
 ### 8.2. Confirmation code
 
@@ -285,7 +285,7 @@ They are ordinary messages: receive window and replay register apply. `ORG_DIREC
 | organisation name | 200 characters |
 | relay URL | 2048 characters |
 | certificate | 8 KiB |
-| directory | 8 MiB, 5000 certificates, 20000 revocations, 1000 groups, 5000 IDs per list |
+| directory | 8 MiB |
 | request | 8 KiB |
 | clock skew tolerated | 10 minutes |
 | certificate grace period | 30 days |
@@ -300,4 +300,4 @@ They are ordinary messages: receive window and replay register apply. `ORG_DIREC
 
 ## 12. Test vectors
 
-`packages/nullgis-core/tests/vectors/org-v1.json` contains, for fixed test keys: the organisation key, `org_id` and fingerprint, two certificates, a directory with a revocation and an "everyone" group and its SHA-256, an invitation as JSON and as a text code, the token hash, the confirmation code, a `ORG_DIRECTORY_CHANGED` body, and a join request that opens with the given administrator key. Everything except the join request is deterministic and is rebuilt by the test suite (`generate_org_vectors.py`). The keys in the file are published test values and must never be used for anything else.
+`packages/nullgis-core/tests/vectors/org-v1.json` contains, for fixed test keys: the organisation key, `org_id` and fingerprint, two certificates, a directory with a revocation and an "everyone" group and its SHA-256, an invitation as JSON and as a text code, the confirmation code, a `ORG_DIRECTORY_CHANGED` body, and a join request that opens with the given administrator key. Everything except the join request is deterministic and is rebuilt by the test suite (`generate_org_vectors.py`). The keys in the file are published test values and must never be used for anything else.
