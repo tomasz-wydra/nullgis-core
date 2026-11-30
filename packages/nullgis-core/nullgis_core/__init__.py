@@ -20,6 +20,8 @@ from .relay_auth import (
     RelaySession,
     pubkey_to_hash,
     send_message,
+    publish_directory,
+    fetch_directory,
 )
 from .errors import (
     NullgisError,
@@ -43,6 +45,7 @@ from .errors import (
     RelayPermissionError,
     RelayInsecureTransportError,
     RelayRateLimited,
+    RelayRejected,
     RelayUnavailable,
     RelayRequestStopped,
     LocalDeliveryError,
@@ -63,6 +66,7 @@ __all__ = [
     "EncryptionManager", "ContactInfo",
     "fingerprint_for_pubkey", "normalize_fingerprint",
     "AuthenticatedRelayTransport", "RelaySession", "send_message", "pubkey_to_hash",
+    "publish_directory", "fetch_directory",
     "keyfile", "keys", "envelope", "org", "qr_payload", "relay_auth", "signing",
     "ContactCard", "Invite",
     "EncryptedMessage", "DecryptedMessage", "MessageType",
@@ -77,7 +81,7 @@ __all__ = [
     "MessageExpired", "ReplayedMessage",
     "ReplayStoreError",
     "RelayError", "RelayAuthError", "RelayPermissionError",
-    "RelayInsecureTransportError", "RelayRateLimited", "RelayUnavailable",
+    "RelayInsecureTransportError", "RelayRateLimited", "RelayRejected", "RelayUnavailable",
     "RelayRequestStopped", "LocalDeliveryError",
     "SignatureError",
     "QrPayloadError", "InvalidQrPayload", "UnsupportedQrPayload",

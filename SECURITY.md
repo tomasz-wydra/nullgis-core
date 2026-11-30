@@ -42,7 +42,7 @@ NULLGIS is maintained by a single person, so these are targets that leave room f
 In scope:
 
 - cryptography and key handling in `packages/nullgis-core` (encryption, key file format, fingerprints, contact key changes),
-- the relay client and its mailbox authentication (`relay_auth`, specified in `docs/relay-auth.md`), the QR payload format and the Ed25519 signing key and signatures in `packages/nullgis-core`,
+- the relay client, its mailbox authentication and the organisation directory endpoints (`relay_auth`, specified in `docs/relay-auth.md`), the QR payload format and the Ed25519 signing key and signatures in `packages/nullgis-core`,
 - organisation certificates, the signed directory, group sending rights, invitations and join requests (`org`, specified in `docs/org-certificates.md`).
 
 Vulnerabilities in NULLGIS itself (desktop application or relay server) can be reported the same way.

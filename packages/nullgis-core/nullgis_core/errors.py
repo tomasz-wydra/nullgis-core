@@ -136,6 +136,24 @@ class RelayRequestStopped(RelayError):
     Not a failure."""
 
 
+class RelayRejected(RelayError):
+    """The relay refused a request for a reason a retry will not fix, for
+    example an organisation it is not configured for, a directory it does not
+    accept, or an older directory version than the one it stores.
+
+    ``reason`` is the relay's machine-readable code (``"unknown_org"``,
+    ``"invalid_directory"``, ``"stale_version"``, ``"version_conflict"``,
+    ``"too_large"``) or ``""``; ``stored_version`` is the version the relay
+    keeps, when it says.
+    """
+
+    def __init__(self, status: int, reason: str = "", stored_version: int | None = None):
+        self.status = status
+        self.reason = reason
+        self.stored_version = stored_version
+        super().__init__(f"relay rejected the request (HTTP {status} {reason})".strip())
+
+
 class LocalDeliveryError(RelayError):
     """The delivery handler could not make a message durable; it is not
     acknowledged and stays on the relay."""

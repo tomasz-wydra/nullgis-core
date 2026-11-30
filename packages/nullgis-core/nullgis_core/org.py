@@ -1037,10 +1037,10 @@ def verify_update(previous: Directory | None, text: str | bytes,
 
     :param previous: the last accepted directory, or ``None`` on first fetch.
     :raises DirectoryRollback: older version than ``previous``.
-    :raises DirectoryConflict: same version, different content.
-    :raises OrgVerificationError: any rule of :func:`parse_directory`, another
-        organisation than ``previous``, or a certificate revoked in
-        ``previous`` listed as a member again.
+    :raises DirectoryConflict: same version with different content, or a
+        certificate revoked in ``previous`` listed as a member again.
+    :raises OrgVerificationError: any rule of :func:`parse_directory`, or
+        another organisation than ``previous``.
     """
     new = parse_directory(text, org_key)
     if previous is None:
@@ -1057,7 +1057,7 @@ def verify_update(previous: Directory | None, text: str | bytes,
         return DirectoryUpdate(previous, False)
     revoked_before = {r.serial for r in previous.revoked}
     if any(c.serial in revoked_before for c in new.members):
-        raise OrgVerificationError("Katalog przywraca unieważniony certyfikat.")
+        raise DirectoryConflict("Katalog przywraca unieważniony certyfikat.")
     return DirectoryUpdate(new, True, diff_directories(previous, new))
 
 

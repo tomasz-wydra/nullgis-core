@@ -486,7 +486,7 @@ class TestUpdates:
         v1 = directory(org_key, [certs["admin"]], version=1,
                        revoked=[org.Revocation(certs["jan"].serial, NOW, "lost_device")])
         v2 = directory(org_key, [certs["admin"], certs["jan"]], version=2)
-        with pytest.raises(OrgVerificationError, match="przywraca"):
+        with pytest.raises(DirectoryConflict, match="przywraca"):
             org.verify_update(v1, v2.to_json(), org_key.verify_key)
 
     def test_other_organisation(self, org_key, team):

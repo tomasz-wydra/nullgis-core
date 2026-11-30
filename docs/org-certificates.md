@@ -2,7 +2,7 @@
 
 This document specifies how a NULLGIS organisation vouches for its members: the member certificate, the signed directory with its revocation list and group definitions, the invitation carried in a QR or text code, the join and renewal requests, and the messages that carry them. It is the contract implemented by `nullgis_core.org` and `nullgis_core.qr_payload` (`nullgis-core` 0.12.0 and later). Another client should be able to join an organisation, verify its directory and enforce group rights using only this document and the test vectors.
 
-How the relay stores and serves the directory (`GET`/`PUT /org/{org_id}/directory`) is part of the relay protocol and will be added to [relay-auth.md](relay-auth.md) together with the server that implements it. Administrator user interface, storage of the organisation key and backups are application matters and are out of scope.
+How the relay stores and serves the directory (`GET`/`PUT /org/{org_id}/directory`) is part of the relay protocol: [relay-auth.md, section 9](relay-auth.md#9-organisation-directory-since-nullgis-core-0120). Administrator user interface, storage of the organisation key and backups are application matters and are out of scope.
 
 Status: format version 1. This is a project specification, not an audited standard. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 

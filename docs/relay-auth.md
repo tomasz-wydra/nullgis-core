@@ -4,7 +4,7 @@ This document specifies, from the client's point of view, how a NULLGIS client t
 
 Server internals (storage, rate-limit values, deployment, proxies) are out of scope. The reference relay is not part of this repository.
 
-Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later. This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
+Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later (the organisation directory, section 9, since 0.12.0). This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -210,10 +210,47 @@ A failed acknowledgement is not fatal: the message is already stored, and on red
 | 3xx | error; never follow |
 | insecure URL (section 4) | send nothing; wait long and tell the user |
 
-Relays send `WWW-Authenticate: Bearer realm="nullgis-relay"` with 401 and `Cache-Control: no-store` on `/auth/*` and `/messages*`.
+Relays send `WWW-Authenticate: Bearer realm="nullgis-relay"` with 401 and `Cache-Control: no-store` on `/auth/*`, `/messages*` and `/org/*`.
 
 ---
 
 ## 8. Versioning
 
 The protocol is identified by the `protocol` field of the challenge document. A future incompatible version will use a new value (for example `nullgis-relay-auth-v2`). Clients MUST reject challenges with a protocol they do not implement.
+
+---
+
+## 9. Organisation directory (since `nullgis-core` 0.12.0)
+
+A relay MAY store the signed directory of one or more organisations ([org-certificates.md](org-certificates.md)). The relay is configured with the public keys of the organisations it serves; it does not learn who the administrator is and holds no organisation secrets. The reference client is `nullgis_core.relay_auth.publish_directory` and `fetch_directory`.
+
+`<org_id>` in the paths is the organisation ID: 43 base64url characters.
+
+### 9.1 Publish: `PUT /org/<org_id>/directory` (no authentication)
+
+The body is the directory exactly as signed (canonical JSON, `Content-Type: application/json`). No session is needed: the signature is the authority, and the relay checks it before storing anything.
+
+The relay MUST:
+
+1. answer **404** `reason: "unknown_org"` if `<org_id>` is not the ID of a configured organisation key, before reading the body;
+2. answer **413** `reason: "too_large"` for a body over its limit (at least 8 MiB SHOULD be accepted);
+3. verify the directory exactly as a client does (org-certificates.md, 5.1) with that organisation key, and answer **400** `reason: "invalid_directory"` if it does not verify or its `org_id` differs from the path;
+4. compare with the directory it stores, as a client does (5.2): a lower version is **409** `reason: "stale_version"`; the same version with different bytes, or a certificate revoked in the stored directory listed as a member again, is **409** `reason: "version_conflict"`. Both carry `"version": <stored version>`;
+5. otherwise store the body byte for byte (replacing the previous directory) and answer **200** `{"ok": true, "version": <n>, "changed": true}`; for a byte-identical directory, **200** with `"changed": false`.
+
+Error bodies are `{"ok": false, "error": "<text>", "reason": "<code>", "version": <n>?}`. 429 as for other requests.
+
+Because only directories signed by a configured key and not older than the stored one are accepted, anyone can publish (re-publishing the current directory changes nothing), but nobody without the organisation key can change what members receive.
+
+### 9.2 Fetch: `GET /org/<org_id>/directory` (authenticated)
+
+Only members receive the directory, so knowing `<org_id>` does not reveal who belongs to the organisation. The session's mailbox MUST be the `box_key` of a certificate in the stored directory that is active at the relay's current time (valid, or expired but within the 30-day grace period); revoked certificates are not in the directory by construction.
+
+| Answer | Meaning |
+|---|---|
+| **200** | the stored directory, byte for byte, `Content-Type: application/json` |
+| **401** | no valid session (renew once, 5.4) |
+| **403** | the mailbox is not an active member |
+| **404** | unknown organisation, or nothing stored yet |
+
+The relay is not trusted with the content: clients MUST verify what they receive against the organisation key pinned from the invitation (org-certificates.md, 5.1 and 5.2) and keep using their last accepted directory if verification fails. A member that has just been approved can fetch as soon as the administrator has published the directory with its certificate.
