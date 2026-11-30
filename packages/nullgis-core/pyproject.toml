@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nullgis-core"
-version = "0.11.0"
-description = "E2E encryption core for NULLGIS — NaCl keys, key file format, message envelope, QR payload, Ed25519 signatures, authenticated relay client"
+version = "0.12.0"
+description = "E2E encryption core for NULLGIS — NaCl keys, key file format, message envelope, QR payload, Ed25519 signatures, organisation certificates, authenticated relay client"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.12"
 dependencies = [

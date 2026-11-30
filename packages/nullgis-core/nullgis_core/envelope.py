@@ -144,6 +144,19 @@ class MessageType(IntEnum):
     """An encrypted file package (``.hbx`` content, S3 object). A stored
     object, not a message: no replay register, no receive window."""
 
+    ORG_CERTIFICATE = 4
+    """Administrator → member: a signed member certificate
+    (:meth:`nullgis_core.org.Certificate.to_json`). Since 0.12.0."""
+
+    ORG_DIRECTORY_CHANGED = 5
+    """Administrator → members: fetch the directory now
+    (:func:`nullgis_core.org.directory_changed_body`). A hint only; the
+    fetched directory is verified as always. Since 0.12.0."""
+
+    ORG_RENEWAL_REQUEST = 6
+    """Member → administrator: renew a certificate
+    (:func:`nullgis_core.org.create_renewal_request`). Since 0.12.0."""
+
 
 def _check_type(content_type: int) -> int:
     """Validate a content type value; return it as int (or MessageType)."""

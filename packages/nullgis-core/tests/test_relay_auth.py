@@ -68,6 +68,9 @@ class FakeRelay:
         self.logouts: list[str] = []
         self.lock = threading.Lock()
         self._pending = None
+        self.org_status = 200                 # scripted status for /org/*
+        self.org_body: dict | bytes = b""      # GET body, or JSON for PUT
+        self.put_bodies: list[bytes] = []
 
     def factory(self, **kw):
         assert "verify" not in kw, "TLS verification must not be overridden"
@@ -143,6 +146,16 @@ class FakeRelay:
                 ids = [m["id"] for m in msgs]
                 msgs = msgs[ids.index(since) + 1:] if since in ids else msgs
             return httpx.Response(200, json={"ok": True, "messages": msgs})
+        if path.startswith("/org/"):
+            if request.method == "PUT":
+                self.put_bodies.append(request.content)
+                body = self.org_body if isinstance(self.org_body, dict) else {"ok": True}
+                return httpx.Response(self.org_status, json=body)
+            if not self._authorized(request):
+                return httpx.Response(401, json={})
+            if self.org_status != 200:
+                return httpx.Response(self.org_status, json={"ok": False})
+            return httpx.Response(200, content=self.org_body)
         return httpx.Response(404)
 
     def paths(self, prefix: str, method: str | None = None) -> list[httpx.Request]:
@@ -923,3 +936,104 @@ class TestAuditFixes:
         s.close(logout=False)
         with pytest.raises(RelayRequestStopped):
             s.request("GET", "/messages/x", timeout=1)
+
+
+# ─────────────────────────────────────────────────────────────────
+# Organisation directory
+# ─────────────────────────────────────────────────────────────────
+
+from nullgis_core import RelayRejected, fetch_directory, org, publish_directory  # noqa: E402
+
+
+@pytest.fixture
+def signed_directory():
+    org_key = org.generate_org_key()
+    return org.sign_directory(org_key, org_name="Org", version=3, issued_at=1_800_000_000,
+                              expires_at=1_800_604_800, members=[])
+
+
+class TestPublishDirectory:
+
+    def test_put_canonical_body_without_session(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_body = {"ok": True, "version": 3, "changed": True}
+        assert publish_directory(RELAY, signed_directory, client_factory=fake.factory) is True
+        (req,) = fake.paths("/org/", "PUT")
+        assert req.url.path == f"/org/{signed_directory.org_id}/directory"
+        assert req.content == signed_directory.to_json().encode()
+        assert req.headers["Content-Type"] == "application/json"
+        assert "Authorization" not in req.headers
+        assert fake.logins == 0
+
+    def test_unchanged(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_body = {"ok": True, "version": 3, "changed": False}
+        assert publish_directory(RELAY, signed_directory, client_factory=fake.factory) is False
+
+    @pytest.mark.parametrize("status,reason,version", [
+        (409, "stale_version", 7), (409, "version_conflict", 3), (404, "unknown_org", None),
+        (400, "invalid_directory", None), (413, "too_large", None),
+    ])
+    def test_rejected(self, key, signed_directory, status, reason, version):
+        fake = FakeRelay(_pk(key))
+        fake.org_status = status
+        fake.org_body = {"ok": False, "reason": reason, **({"version": version} if version else {})}
+        with pytest.raises(RelayRejected) as info:
+            publish_directory(RELAY, signed_directory, client_factory=fake.factory)
+        assert (info.value.status, info.value.reason, info.value.stored_version) == \
+            (status, reason, version)
+        assert isinstance(info.value, RelayError)
+
+    @pytest.mark.parametrize("status,exc", [(429, RelayRateLimited), (503, RelayUnavailable),
+                                            (302, RelayUnavailable)])
+    def test_transient(self, key, signed_directory, status, exc):
+        fake = FakeRelay(_pk(key))
+        fake.org_status = status
+        with pytest.raises(exc):
+            publish_directory(RELAY, signed_directory, client_factory=fake.factory)
+
+    def test_answer_without_ok(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_body = {"stored": True}
+        with pytest.raises(RelayUnavailable):
+            publish_directory(RELAY, signed_directory, client_factory=fake.factory)
+
+    def test_https_required(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        with pytest.raises(RelayInsecureTransportError):
+            publish_directory("http://relay.example", signed_directory, client_factory=fake.factory)
+        assert fake.put_bodies == []
+
+
+class TestFetchDirectory:
+
+    def test_member_gets_raw_bytes(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_body = signed_directory.to_json().encode()
+        data = fetch_directory(_session(key, fake), signed_directory.org_id)
+        assert data == fake.org_body
+        (req,) = fake.paths("/org/", "GET")
+        assert req.headers["Authorization"].startswith("Bearer ")
+
+    def test_nothing_stored(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_status = 404
+        assert fetch_directory(_session(key, fake), signed_directory.org_id) is None
+
+    def test_not_a_member(self, key, signed_directory):
+        fake = FakeRelay(_pk(key))
+        fake.org_status = 403
+        with pytest.raises(RelayPermissionError):
+            fetch_directory(_session(key, fake), signed_directory.org_id)
+
+    def test_too_large(self, key, signed_directory, monkeypatch):
+        fake = FakeRelay(_pk(key))
+        fake.org_body = b"x" * 101
+        monkeypatch.setattr(org, "MAX_DIRECTORY_BYTES", 100)
+        with pytest.raises(RelayUnavailable, match="too large"):
+            fetch_directory(_session(key, fake), signed_directory.org_id)
+
+    @pytest.mark.parametrize("bad", ["", "../x", "a" * 42, "a" * 44, "a/b" + "c" * 40])
+    def test_bad_org_id(self, key, bad):
+        with pytest.raises(ValueError):
+            fetch_directory(_session(key, FakeRelay(_pk(key))), bad)

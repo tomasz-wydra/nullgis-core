@@ -338,12 +338,12 @@ class TestContentTypes:
                                timestamp_ms=0).ciphertext)
         assert a[:5] == b[:5] and len(a) == len(b)
 
-    @pytest.mark.parametrize("bad", [0, 4, 127, 256, -1, True, "1", 1.0])
+    @pytest.mark.parametrize("bad", [0, 7, 127, 256, -1, True, "1", 1.0])
     def test_seal_rejects_undefined_types(self, keys, bad):
         with pytest.raises(UnsupportedMessageType):
             envelope.seal(*keys[0], "x", type=bad)
 
-    @pytest.mark.parametrize("bad", [0, 4, 127])
+    @pytest.mark.parametrize("bad", [0, 7, 127])
     def test_unknown_type_on_the_wire_is_unsupported(self, keys, bad):
         with pytest.raises(UnsupportedMessageType, match="Zaktualizuj"):
             envelope.open_envelope(*keys[1], _forge(keys[0], _inner(content_type=bad)))

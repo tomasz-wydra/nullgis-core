@@ -136,6 +136,24 @@ class RelayRequestStopped(RelayError):
     Not a failure."""
 
 
+class RelayRejected(RelayError):
+    """The relay refused a request for a reason a retry will not fix, for
+    example an organisation it is not configured for, a directory it does not
+    accept, or an older directory version than the one it stores.
+
+    ``reason`` is the relay's machine-readable code (``"unknown_org"``,
+    ``"invalid_directory"``, ``"stale_version"``, ``"version_conflict"``,
+    ``"too_large"``) or ``""``; ``stored_version`` is the version the relay
+    keeps, when it says.
+    """
+
+    def __init__(self, status: int, reason: str = "", stored_version: int | None = None):
+        self.status = status
+        self.reason = reason
+        self.stored_version = stored_version
+        super().__init__(f"relay rejected the request (HTTP {status} {reason})".strip())
+
+
 class LocalDeliveryError(RelayError):
     """The delivery handler could not make a message durable; it is not
     acknowledged and stays on the relay."""
@@ -159,6 +177,48 @@ class InvalidQrPayload(QrPayloadError):
 
 class UnsupportedQrPayload(QrPayloadError):
     """A NULLGIS QR code of a newer version or an unsupported type."""
+
+
+# ── organisation (certificates, directory, enrolment) ─────────────
+
+class OrgError(NullgisError):
+    """Common base for organisation certificate and directory problems."""
+
+
+class InvalidOrgDocument(OrgError):
+    """A certificate, directory, invitation or request is malformed: not
+    canonical JSON, a missing or unknown field, a value out of range."""
+
+
+class UnsupportedOrgDocument(InvalidOrgDocument):
+    """A document of a format version this release does not handle."""
+
+
+class OrgVerificationError(OrgError):
+    """A well-formed document that must not be trusted: a signature that does
+    not verify, another organisation, a key used by two people, a revoked
+    certificate listed as a member, a wrong proof of key possession."""
+
+
+class DirectoryRollback(OrgVerificationError):
+    """The directory is older than the one already accepted (possible replay
+    of an old directory by the relay)."""
+
+    def __init__(self, known_version: int, received_version: int):
+        self.known_version = known_version
+        self.received_version = received_version
+        super().__init__(
+            f"Odrzucono starszy katalog organizacji (wersja {received_version}, "
+            f"znana {known_version})."
+        )
+
+
+class DirectoryConflict(OrgVerificationError):
+    """Two different directories carry the same version number."""
+
+
+class GroupPermissionError(OrgError):
+    """The sender may not write to the group, or the group is unknown."""
 
 
 # ── local state ───────────────────────────────────────────────────

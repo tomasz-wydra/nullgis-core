@@ -25,6 +25,10 @@ HTTPS. Plain HTTP is accepted for loopback hosts (local development) and, for
 remote hosts, only with ``allow_insecure_http=True``. Redirects are never
 followed, so a token cannot be forwarded to another origin.
 
+The organisation directory (:func:`publish_directory`, :func:`fetch_directory`,
+since 0.12.0) uses the same relay: anyone may publish a directory signed by an
+organisation key the relay is configured for, and only members fetch it.
+
 The full client-side protocol is specified in ``docs/relay-auth.md`` of this
 repository.
 """
@@ -49,7 +53,7 @@ from nacl.encoding import Base64Encoder
 from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey, SealedBox
 
-from . import keys
+from . import keys, org
 from ._cancellable_http import CancellableRelayHTTP
 from .errors import (
     LocalDeliveryError,
@@ -57,6 +61,7 @@ from .errors import (
     RelayInsecureTransportError,
     RelayPermissionError,
     RelayRateLimited,
+    RelayRejected,
     RelayRequestStopped,
     RelayUnavailable,
 )
@@ -783,3 +788,107 @@ class AuthenticatedRelayTransport:
         except Exception as exc:  # noqa: BLE001 - stored already; redelivery is deduplicated
             logger.debug("[Relay] ack failed for %s: %s", msg_id[:8], type(exc).__name__)
             return False
+
+
+# ─────────────────────────────────────────────────────────────────
+# Organisation directory (since 0.12.0)
+# ─────────────────────────────────────────────────────────────────
+
+DIRECTORY_TIMEOUT = 60.0     # up to 8 MiB each way
+_ORG_ID = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
+
+def _directory_path(org_id: str) -> str:
+    if not isinstance(org_id, str) or not _ORG_ID.match(org_id):
+        raise ValueError("org_id must be 43 base64url characters")
+    return f"/org/{org_id}/directory"
+
+
+def _rejected(resp: httpx.Response) -> RelayRejected:
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    reason = body.get("reason") if isinstance(body.get("reason"), str) else ""
+    version = body.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        version = None
+    return RelayRejected(resp.status_code, reason[:64], version)
+
+
+def publish_directory(
+    relay_url: str,
+    directory: org.Directory,
+    *,
+    allow_insecure_http: bool = False,
+    client_factory: ClientFactory | None = None,
+    timeout: float = DIRECTORY_TIMEOUT,
+) -> bool:
+    """Store a signed directory on the relay (administrator side).
+
+    ``PUT /org/<org_id>/directory`` with the canonical directory as the body.
+    No session: the signature is the authority, and the relay keeps a
+    directory only if it verifies with an organisation key from its own
+    configuration and its version is not older than the stored one.
+
+    :returns: ``True`` if the relay stored it, ``False`` if it already had
+        exactly this directory.
+    :raises RelayRejected: unknown organisation (404), invalid directory
+        (400), too large (413), older version or another directory with the
+        same version (409, see ``stored_version``).
+    :raises RelayInsecureTransportError: plain HTTP to a remote host without
+        ``allow_insecure_http``; nothing is sent.
+    :raises RelayRateLimited: HTTP 429.
+    :raises RelayUnavailable: network error, timeout, redirect, 5xx, or an
+        answer that is not ``{"ok": true, ...}``.
+    """
+    path = _directory_path(directory.org_id)
+    base = (relay_url or "").strip().rstrip("/")
+    check_transport_security(base, allow_insecure_http)
+    factory = client_factory or httpx.Client
+    try:
+        with factory(timeout=timeout, follow_redirects=False) as client:
+            resp = client.put(f"{base}{path}", content=directory.to_json().encode("utf-8"),
+                              headers={"Content-Type": "application/json"})
+    except httpx.HTTPError as exc:
+        raise RelayUnavailable(type(exc).__name__) from None
+    if resp.status_code == 429:
+        raise RelayRateLimited(_retry_after(resp))
+    if resp.status_code in (400, 404, 409, 413):
+        raise _rejected(resp)
+    if resp.status_code != 200:
+        raise RelayUnavailable(f"HTTP {resp.status_code}")
+    try:
+        result = resp.json()
+    except ValueError:
+        raise RelayUnavailable("directory response is not JSON") from None
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise RelayUnavailable("relay did not accept the directory")
+    return result.get("changed") is not False
+
+
+def fetch_directory(session: RelaySession, org_id: str) -> bytes | None:
+    """Fetch the organisation directory (member side).
+
+    ``GET /org/<org_id>/directory`` with the session of a member's mailbox.
+    The result is **not verified**: pass it to
+    :func:`nullgis_core.org.verify_update` with the pinned organisation key.
+
+    :returns: the directory bytes, or ``None`` if the relay has none for this
+        organisation (404).
+    :raises RelayPermissionError: 403, this mailbox is not an active member
+        of the stored directory (not listed, revoked, or lapsed).
+    :raises RelayUnavailable: network error, 5xx, other statuses, or a body
+        larger than :data:`nullgis_core.org.MAX_DIRECTORY_BYTES`.
+    """
+    resp, _ = session.request("GET", _directory_path(org_id), timeout=DIRECTORY_TIMEOUT)
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        raise RelayUnavailable(f"HTTP {resp.status_code}")
+    # shortcut: the body is read before the size check; stream it if relays
+    # other than the member's own organisation relay are ever contacted.
+    if len(resp.content) > org.MAX_DIRECTORY_BYTES:
+        raise RelayUnavailable("directory response too large")
+    return resp.content

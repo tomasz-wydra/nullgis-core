@@ -107,7 +107,7 @@ class TestParse:
         with pytest.raises(UnsupportedQrPayload, match="Zaktualizuj"):
             qr_payload.parse(_dump({"v": v, "type": "contact", "public_key": key}))
 
-    @pytest.mark.parametrize("kind", ["invite", "message"])
+    @pytest.mark.parametrize("kind", ["message"])
     def test_reserved_types_are_not_supported_yet(self, key, kind):
         with pytest.raises(UnsupportedQrPayload, match=kind):
             qr_payload.parse(_dump({"v": 1, "type": kind, "public_key": key}))
