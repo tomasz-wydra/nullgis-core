@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-from . import envelope, keyfile, keys, qr_payload, relay_auth, signing
+from . import envelope, keyfile, keys, org, qr_payload, relay_auth, signing
 from .encryption_manager import (
     EncryptionManager,
     ContactInfo,
@@ -14,7 +14,7 @@ from .envelope import (
     MessageType,
     ReplayStore,
 )
-from .qr_payload import ContactCard
+from .qr_payload import ContactCard, Invite
 from .relay_auth import (
     AuthenticatedRelayTransport,
     RelaySession,
@@ -50,13 +50,21 @@ from .errors import (
     QrPayloadError,
     InvalidQrPayload,
     UnsupportedQrPayload,
+    OrgError,
+    InvalidOrgDocument,
+    UnsupportedOrgDocument,
+    OrgVerificationError,
+    DirectoryRollback,
+    DirectoryConflict,
+    GroupPermissionError,
 )
 
 __all__ = [
     "EncryptionManager", "ContactInfo",
     "fingerprint_for_pubkey", "normalize_fingerprint",
     "AuthenticatedRelayTransport", "RelaySession", "send_message", "pubkey_to_hash",
-    "keyfile", "keys", "envelope", "qr_payload", "relay_auth", "signing", "ContactCard",
+    "keyfile", "keys", "envelope", "org", "qr_payload", "relay_auth", "signing",
+    "ContactCard", "Invite",
     "EncryptedMessage", "DecryptedMessage", "MessageType",
     "ReplayStore", "MemoryReplayStore", "JsonFileReplayStore",
     # wyjątki domenowe
@@ -73,4 +81,7 @@ __all__ = [
     "RelayRequestStopped", "LocalDeliveryError",
     "SignatureError",
     "QrPayloadError", "InvalidQrPayload", "UnsupportedQrPayload",
+    "OrgError", "InvalidOrgDocument", "UnsupportedOrgDocument",
+    "OrgVerificationError", "DirectoryRollback", "DirectoryConflict",
+    "GroupPermissionError",
 ]

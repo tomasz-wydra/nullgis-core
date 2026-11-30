@@ -14,8 +14,9 @@ nullgis-core/
         │   ├── encryption_manager.py   # NaCl keypairs, contacts, encrypt/decrypt, TOFU
         │   ├── keyfile.py              # Versioned private key file (Argon2id + SecretBox)
         │   ├── envelope.py             # Versioned message envelope, replay protection
-        │   ├── qr_payload.py           # Versioned QR code content (contact cards)
+        │   ├── qr_payload.py           # Versioned QR code content (contact cards, invitations)
         │   ├── signing.py              # Ed25519 signing key derived from the identity
+        │   ├── org.py                  # Organisation certificates, signed directory, groups, enrolment
         │   ├── relay_auth.py           # Relay client: send, mailbox auth, long polling, ACK
         │   └── errors.py               # Domain exceptions
         └── tests/
@@ -31,7 +32,7 @@ nullgis-core/
 
 Known limitations and how to report a vulnerability: see [SECURITY.md](SECURITY.md).
 
-Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox authentication](docs/relay-auth.md).
+Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox authentication](docs/relay-auth.md), [organisation certificates, directory and enrolment](docs/org-certificates.md).
 
 ## Development
 

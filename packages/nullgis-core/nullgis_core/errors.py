@@ -161,6 +161,48 @@ class UnsupportedQrPayload(QrPayloadError):
     """A NULLGIS QR code of a newer version or an unsupported type."""
 
 
+# ── organisation (certificates, directory, enrolment) ─────────────
+
+class OrgError(NullgisError):
+    """Common base for organisation certificate and directory problems."""
+
+
+class InvalidOrgDocument(OrgError):
+    """A certificate, directory, invitation or request is malformed: not
+    canonical JSON, a missing or unknown field, a value out of range."""
+
+
+class UnsupportedOrgDocument(InvalidOrgDocument):
+    """A document of a format version this release does not handle."""
+
+
+class OrgVerificationError(OrgError):
+    """A well-formed document that must not be trusted: a signature that does
+    not verify, another organisation, a key used by two people, a revoked
+    certificate listed as a member, a wrong proof of key possession."""
+
+
+class DirectoryRollback(OrgVerificationError):
+    """The directory is older than the one already accepted (possible replay
+    of an old directory by the relay)."""
+
+    def __init__(self, known_version: int, received_version: int):
+        self.known_version = known_version
+        self.received_version = received_version
+        super().__init__(
+            f"Odrzucono starszy katalog organizacji (wersja {received_version}, "
+            f"znana {known_version})."
+        )
+
+
+class DirectoryConflict(OrgVerificationError):
+    """Two different directories carry the same version number."""
+
+
+class GroupPermissionError(OrgError):
+    """The sender may not write to the group, or the group is unknown."""
+
+
 # ── local state ───────────────────────────────────────────────────
 
 class ReplayStoreError(NullgisError):

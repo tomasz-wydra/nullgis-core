@@ -42,7 +42,8 @@ NULLGIS is maintained by a single person, so these are targets that leave room f
 In scope:
 
 - cryptography and key handling in `packages/nullgis-core` (encryption, key file format, fingerprints, contact key changes),
-- the relay client and its mailbox authentication (`relay_auth`, specified in `docs/relay-auth.md`), the QR payload format and the Ed25519 signing key and signatures in `packages/nullgis-core`.
+- the relay client and its mailbox authentication (`relay_auth`, specified in `docs/relay-auth.md`), the QR payload format and the Ed25519 signing key and signatures in `packages/nullgis-core`,
+- organisation certificates, the signed directory, group sending rights, invitations and join requests (`org`, specified in `docs/org-certificates.md`).
 
 Vulnerabilities in NULLGIS itself (desktop application or relay server) can be reported the same way.
 
@@ -66,5 +67,10 @@ These are documented design properties, not vulnerabilities. Reports that only r
 - **No message ordering or loss detection.** The envelope has no sequence number, so a relay can drop or reorder messages without the receiver noticing.
 - **Trust on first use.** A contact's identity is only as strong as the out-of-band fingerprint check. `nullgis-core` tracks a `verified` flag per contact and refuses silent key changes, but it is up to the client to show unverified contacts clearly.
 - **QR codes are not authenticated.** A NULLGIS QR code (`qr_payload`) is plain, unsigned JSON. Anyone who sees it learns the public key and relay address. Anyone who can replace a printed or displayed code can substitute their own key. The fingerprint comparison is what establishes identity.
-- **The signing key is derived from the encryption key.** The Ed25519 key is computed from the X25519 private key (one-way, domain-separated BLAKE2b). Whoever obtains the X25519 private key can also sign as that identity; the two keys cannot be rotated or revoked separately. Signing keys of other people are not yet distributed or verified by `nullgis-core`.
+- **The signing key is derived from the encryption key.** The Ed25519 key is computed from the X25519 private key (one-way, domain-separated BLAKE2b). Whoever obtains the X25519 private key can also sign as that identity; the two keys cannot be rotated or revoked separately. Signing keys of other people are distributed only through organisation certificates (since 0.12.0).
+- **Organisations have one key without rotation.** An organisation (`org`, since 0.12.0) is anchored in a single Ed25519 organisation key. If it is lost, it can only be restored from a backup; if it is compromised, the attacker can issue certificates (each one is visible to all members as a directory event) and the organisation has to be created again. Delegated issuers are reserved in the format but not defined.
+- **Revocation is not instant.** A revoked certificate stops being trusted when a client fetches the new directory. A relay can withhold new directories until the current one expires (default 7 days); after that clients warn but keep working, by design, so that an incident channel is not blocked by an unavailable administrator.
+- **The relay knows the organisation's membership.** The directory is signed, not encrypted: the relay sees names, titles, roles and public keys of all members. Only members can fetch it, but the relay operator can read it.
+- **Invitations are not authenticated.** Like every QR code, an invitation can be replaced. Joining is safe only if the person compares the organisation fingerprint with an independent source; the confirmation code protects against an intercepted invitation only if it is compared by phone (mandatory for administrators).
+- **Group sending rights are enforced by recipients.** Any member can technically encrypt a message to any other member; the receiving client rejects group messages from senders without the right in the directory. A modified client can therefore send to individuals, but not have the message accepted as a group message.
 - **Optional key passphrase.** The private key file is protected with Argon2id only if the user sets a passphrase; legacy unencrypted key files are still accepted.
