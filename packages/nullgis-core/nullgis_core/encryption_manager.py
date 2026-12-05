@@ -47,7 +47,7 @@ import hmac
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Collection
 
@@ -55,6 +55,7 @@ from nacl.encoding import Base64Encoder
 from nacl.public import PrivateKey, PublicKey
 
 from . import envelope, keyfile, keys, signing
+from .sequence import JsonFileSequenceStore, Observation, SequenceStore
 from .envelope import (
     MAX_CLOCK_SKEW,
     MAX_MESSAGE_AGE,
@@ -153,6 +154,7 @@ class EncryptionManager:
                  passphrase: str | None = None,
                  *,
                  replay_store: ReplayStore | None = None,
+                 sequence_store: SequenceStore | None = None,
                  max_message_age: float = MAX_MESSAGE_AGE,
                  max_clock_skew: float = MAX_CLOCK_SKEW,
                  clock: Clock = time.time):
@@ -170,6 +172,11 @@ class EncryptionManager:
         :param replay_store: register of accepted message IDs. Defaults to
             :class:`~nullgis_core.envelope.JsonFileReplayStore` in
             ``data_dir/seen_messages.json``.
+        :param sequence_store: counters per recipient and states per sender
+            of the sequence numbers (envelope v4, since 0.16.0). Defaults to
+            :class:`~nullgis_core.sequence.JsonFileSequenceStore` in
+            ``data_dir/sequences.json``; delete that file when restoring a
+            data directory from a backup, so a new series starts.
         :param max_message_age: reject messages older than this (seconds).
         :param max_clock_skew: reject messages dated further than this in the
             future (seconds).
@@ -189,6 +196,10 @@ class EncryptionManager:
         self.replay_store: ReplayStore = (
             replay_store if replay_store is not None
             else JsonFileReplayStore(self.data_dir / "seen_messages.json")
+        )
+        self.sequence_store: SequenceStore = (
+            sequence_store if sequence_store is not None
+            else JsonFileSequenceStore(self.data_dir / "sequences.json")
         )
 
         self.private_key = self._load_or_generate_private_key(passphrase)
@@ -440,10 +451,16 @@ class EncryptionManager:
 
     def encrypt_message(self, contact_name: str, plaintext: str,
                         *, type: int = MessageType.TEXT) -> EncryptedMessage:  # noqa: A002
-        """Like :meth:`encrypt`, but also returns the message ID and timestamp."""
+        """Like :meth:`encrypt`, but also returns the message ID, timestamp
+        and sequence number. Every call except for a file package takes the
+        next number for this contact, so re-send the returned ciphertext
+        instead of encrypting the same text again."""
+        recipient = self._contact_key(contact_name)
+        sequence = (None if type == MessageType.FILE_PACKAGE
+                    else self.sequence_store.next_outgoing(self.contacts[contact_name].pubkey_hash))
         return envelope.seal(
-            self.private_key, self._contact_key(contact_name), plaintext,
-            type=type, clock=self._clock,
+            self.private_key, recipient, plaintext,
+            type=type, sequence=sequence, clock=self._clock,
         )
 
     def open_package(self, contact_name: str, ciphertext: str) -> str:
@@ -492,7 +509,8 @@ class EncryptionManager:
             types raise ``UnexpectedMessageType`` before anything is recorded.
         :param record: with ``True`` (default) the message is recorded in the
             replay store before it is returned, atomically with the replay
-            check. With ``False`` it is only checked; the caller must call
+            check, and its sequence number is observed
+            (:attr:`DecryptedMessage.observation`). With ``False`` it is only checked; the caller must call
             :meth:`mark_seen` once the message is safely stored, so a failure
             in between does not lose it (the relay delivers it again). The
             caller is then responsible for not processing the same message
@@ -521,12 +539,15 @@ class EncryptionManager:
             if not self.replay_store.add(sender, message.message_id,
                                          message.timestamp_ms):
                 raise self._replayed()
+            return replace(message, observation=self.sequence_store.observe(
+                sender, message.sequence))
         elif self.replay_store.contains(sender, message.message_id):
             raise self._replayed()
         return message
 
-    def mark_seen(self, contact_name: str, message: DecryptedMessage) -> None:
-        """Record a message obtained with ``decrypt_message(record=False)``.
+    def mark_seen(self, contact_name: str, message: DecryptedMessage) -> Observation:
+        """Record a message obtained with ``decrypt_message(record=False)``
+        and return what its sequence number says (since 0.16.0).
 
         :raises ReplayedMessage: the message was recorded in the meantime.
         """
@@ -534,6 +555,7 @@ class EncryptionManager:
         if not self.replay_store.add(sender, message.message_id,
                                      message.timestamp_ms):
             raise self._replayed()
+        return self.sequence_store.observe(sender, message.sequence)
 
     @staticmethod
     def _replayed() -> ReplayedMessage:

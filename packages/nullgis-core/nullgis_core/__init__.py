@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-from . import envelope, file_ref, group, keyfile, keys, org, qr_payload, relay_auth, signing
+from . import envelope, file_ref, group, keyfile, keys, org, qr_payload, relay_auth, sequence, signing
 from .encryption_manager import (
     EncryptionManager,
     ContactInfo,
@@ -13,6 +13,15 @@ from .envelope import (
     MemoryReplayStore,
     MessageType,
     ReplayStore,
+)
+from .sequence import (
+    JsonFileSequenceStore,
+    MemorySequenceStore,
+    Observation,
+    ObservationKind,
+    SequenceNumber,
+    SequenceState,
+    SequenceStore,
 )
 from .qr_payload import ContactCard, Invite
 from .relay_auth import (
@@ -46,6 +55,7 @@ from .errors import (
     MessageExpired,
     ReplayedMessage,
     ReplayStoreError,
+    SequenceStoreError,
     RelayError,
     RelayAuthError,
     RelayPermissionError,
@@ -78,10 +88,13 @@ __all__ = [
     "publish_directory", "fetch_directory",
     "FileLink", "request_upload", "request_download", "upload_package", "download_package",
     "FileRef",
-    "keyfile", "keys", "envelope", "group", "file_ref", "org", "qr_payload", "relay_auth", "signing",
+    "keyfile", "keys", "envelope", "group", "file_ref", "org", "qr_payload", "relay_auth",
+    "sequence", "signing",
     "ContactCard", "Invite",
     "EncryptedMessage", "DecryptedMessage", "MessageType",
     "ReplayStore", "MemoryReplayStore", "JsonFileReplayStore",
+    "SequenceNumber", "SequenceState", "SequenceStore", "MemorySequenceStore",
+    "JsonFileSequenceStore", "Observation", "ObservationKind",
     # wyjątki domenowe
     "NullgisError",
     "KeyStoreError", "PassphraseRequired", "InvalidPassphrase",
@@ -90,7 +103,7 @@ __all__ = [
     "DecryptionError", "InvalidCiphertextFormat",
     "UnsupportedMessageFormat", "UnsupportedMessageType", "UnexpectedMessageType",
     "MessageExpired", "ReplayedMessage",
-    "ReplayStoreError",
+    "ReplayStoreError", "SequenceStoreError",
     "RelayError", "RelayAuthError", "RelayPermissionError",
     "RelayInsecureTransportError", "RelayRateLimited", "RelayRejected", "RelayUnavailable",
     "RelayRequestStopped", "LocalDeliveryError",

@@ -23,6 +23,17 @@ from .vectors import generate_group_vectors as vectors
 
 ALL = bytes([0xD0] * 16)
 IR = bytes([0xD1] * 16)
+from nullgis_core.sequence import SequenceNumber
+
+SEQ = SequenceNumber(b"" * 8, 1)
+
+
+def _seal(*args, **kw):
+    """``envelope.seal`` with a sequence number for message types (v4)."""
+    if kw.get("type", MessageType.TEXT) != MessageType.FILE_PACKAGE:
+        kw.setdefault("sequence", SEQ)
+    return envelope.seal(*args, **kw)
+
 
 
 @pytest.fixture
@@ -86,7 +97,7 @@ class TestMessage:
     def test_inside_an_envelope(self, setup):
         devices, certs, d = setup
         msg = _send(devices, certs)
-        wire = envelope.seal(devices["jan"].sk, devices["ewa"].sk.public_key, msg.to_json(),
+        wire = _seal(devices["jan"].sk, devices["ewa"].sk.public_key, msg.to_json(),
                              type=MessageType.GROUP_MESSAGE)
         opened = envelope.open_envelope(devices["ewa"].sk, devices["jan"].sk.public_key,
                                         wire.ciphertext)
@@ -308,7 +319,7 @@ class TestReceipt:
 def test_group_message_fits_relay_payload_after_sealing(setup):
     devices, certs, _d = setup
     msg = _send(devices, certs, text="ż" * group.MAX_TEXT_CHARS)
-    wire = envelope.seal(devices["jan"].sk, devices["ewa"].sk.public_key, msg.to_json(),
+    wire = _seal(devices["jan"].sk, devices["ewa"].sk.public_key, msg.to_json(),
                          type=MessageType.GROUP_MESSAGE)
     assert len(wire.ciphertext) <= 64 * 1024
 

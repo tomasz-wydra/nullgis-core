@@ -32,6 +32,17 @@ NOW = 1_800_000_000
 DAY = 24 * 60 * 60
 YEAR = 365 * DAY
 RELAY = "https://nullgis.example.org"
+from nullgis_core.sequence import SequenceNumber
+
+SEQ = SequenceNumber(b"" * 8, 1)
+
+
+def _seal(*args, **kw):
+    """``envelope.seal`` with a sequence number for message types (v4)."""
+    if kw.get("type", MessageType.TEXT) != MessageType.FILE_PACKAGE:
+        kw.setdefault("sequence", SEQ)
+    return envelope.seal(*args, **kw)
+
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -659,7 +670,7 @@ class TestJoinRequest:
 
     def test_is_join_request(self):
         a, b = PrivateKey.generate(), PrivateKey.generate()
-        msg = envelope.seal(a, b.public_key, "hi").ciphertext
+        msg = _seal(a, b.public_key, "hi").ciphertext
         assert not org.is_join_request(msg)
         assert not org.is_join_request("")
         assert not org.is_join_request(None)
@@ -723,7 +734,7 @@ class TestMessageTypes:
     def test_certificate_travels_in_an_envelope(self, org_key):
         admin, jan = PrivateKey.generate(), Device()
         cert = issue(org_key, jan)
-        ct = envelope.seal(admin, jan.sk.public_key, cert.to_json(),
+        ct = _seal(admin, jan.sk.public_key, cert.to_json(),
                            type=MessageType.ORG_CERTIFICATE).ciphertext
         msg = envelope.open_envelope(jan.sk, admin.public_key, ct,
                                      allowed_types=(MessageType.ORG_CERTIFICATE,))

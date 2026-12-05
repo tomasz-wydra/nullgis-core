@@ -228,6 +228,11 @@ class ReplayStoreError(NullgisError):
     """The local register of received messages cannot be read or written."""
 
 
+class SequenceStoreError(NullgisError):
+    """The local sequence numbers (counters per recipient, state per sender)
+    cannot be read or written. Since 0.16.0."""
+
+
 # ── file references (since 0.15.0) ────────────────────────────────
 
 class FileRefError(NullgisError):
