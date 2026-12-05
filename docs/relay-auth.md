@@ -4,7 +4,7 @@ This document specifies, from the client's point of view, how a NULLGIS client t
 
 Server internals (storage, rate-limit values, deployment, proxies) are out of scope. The reference relay is not part of this repository.
 
-Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later (the organisation directory, section 9, since 0.12.0; sending with a session and access modes, section 10, since 0.14.0). This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
+Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later (the organisation directory, section 9, since 0.12.0; sending with a session and access modes, section 10, since 0.14.0; file links, section 11, since 0.15.0). This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -212,7 +212,7 @@ A failed acknowledgement is not fatal: the message is already stored, and on red
 | 3xx | error; never follow |
 | insecure URL (section 4) | send nothing; wait long and tell the user |
 
-Relays send `WWW-Authenticate: Bearer realm="nullgis-relay"` with 401 and `Cache-Control: no-store` on `/auth/*`, `/messages*` and `/org/*`.
+Relays send `WWW-Authenticate: Bearer realm="nullgis-relay"` with 401 and `Cache-Control: no-store` on `/auth/*`, `/messages*` and `/org/*` (including file links, section 11).
 
 ---
 
@@ -274,3 +274,66 @@ An active certificate is valid, or expired within the 30-day grace period. A key
 When a newly published directory (9.1) no longer contains a certificate, the relay SHOULD end that key's sessions and delete the messages waiting in its mailbox, in both modes: the administrator's intent is clear, and the receivers would reject the key anyway. In `members` mode a revoked key can then no longer log in: a client whose session ends this way receives **401**, renews (5.4) and gets **403**. A key removed without revocation may log in again, but writes only to administrators.
 
 The relay remains untrusted (section 1): a relay that ignores the mode or a revocation can still store and deliver messages. Clients MUST keep checking certificates and revocations against the directory themselves (org-certificates.md).
+
+---
+
+## 11. File links (since `nullgis-core` 0.15.0)
+
+A relay MAY store encrypted file packages for the organisations it serves, in an S3-compatible storage that only the relay has credentials for. Members never receive storage credentials: they ask the relay for a presigned URL for **one** package and move the bytes directly to or from the storage. The reference client is `nullgis_core.relay_auth.request_upload`, `request_download`, `upload_package` and `download_package`; the descriptor is `nullgis_core.file_ref`.
+
+### 11.1 Descriptor (version 2)
+
+The recipient learns about a package from a `FILE_DESCRIPTOR` message (content type 2), whose body is canonical JSON (sorted keys, no spaces):
+
+```json
+{"object":"<object ID>","size":<bytes>,"store":"relay","v":2}
+```
+
+| Field | Value |
+|---|---|
+| `object` | the ID the relay assigned at upload: 22–43 base64url characters (16–32 random bytes) |
+| `size` | the package size in bytes, a positive integer |
+| `store` | `"relay"`: ask the relay of the organisation this message came through |
+| `v` | `2` |
+
+Other fields, another `v` or another `store` MUST be rejected; a receiver that does not understand the descriptor tells the user instead of guessing. Version 1 (`{"format": "nullgis-file-reference", "version": 1, "object_ref": ...}`, the package in a storage both sides hold credentials for) is application-defined and outside this specification. Test vectors: `packages/nullgis-core/tests/vectors/file-ref-v2.json`.
+
+The descriptor is inside an encrypted envelope, so the relay does not learn which message refers to which object. The package (content type 3) is encrypted to the recipient as before; a relay or storage that swaps or alters it is detected when it is opened.
+
+### 11.2 Upload link: `POST /org/<org_id>/files/upload` (authenticated)
+
+Body: `{"size": <bytes>}`. The session's mailbox MUST be an active member of the organisation (as for 9.2). The relay checks the size against its limit and the member's quota, chooses a random object ID, records the object with an expiry and answers:
+
+```json
+{"ok": true, "object": "<object ID>", "url": "<presigned PUT URL>", "size": <bytes>, "expires_at": "2026-12-05T10:42:00Z"}
+```
+
+The client then sends exactly `size` bytes with `PUT <url>`, with `Content-Length` and no `Authorization` or `Content-Type` header. The relay SHOULD sign `Content-Length` into the URL so that the storage refuses another length. Only after the storage answered 2xx does the client send the descriptor.
+
+### 11.3 Download link: `POST /org/<org_id>/files/download` (authenticated)
+
+Body: `{"object": "<object ID>"}`. The session's mailbox MUST be an active member. Answer as in 11.2 with a presigned `GET` URL and the registered `size`. The client MUST refuse an answer for another object or with a size other than the descriptor's, and MUST stop reading when the body exceeds `size` and reject a shorter body.
+
+### 11.4 Answers
+
+| Answer | Meaning |
+|---|---|
+| **200** | a link, as above |
+| **400** `invalid_request` | malformed body |
+| **401** | no valid session (renew once, 5.4) |
+| **403** | the mailbox is not an active member of the organisation |
+| **404** `files_disabled` | the relay offers no file storage |
+| **404** `unknown_org` | the relay does not serve this organisation |
+| **404** `not_found` | download: no such object, or it expired |
+| **413** `too_large` | upload: over the relay's size limit |
+| **429** | rate limit, or the member's daily quota (`Retry-After` until it resets) |
+
+Error bodies are `{"ok": false, "error": "<text>", "reason": "<code>"}`. The storage itself may answer 403 (expired or invalid link: ask for a new one) or 404 (object deleted).
+
+### 11.5 Rules
+
+- **Links are bearer credentials** until `expires_at` (the reference relay: 10 minutes). Clients MUST NOT log or store them. A link is sent only over HTTPS, under the same rule as section 4 (plain HTTP for loopback hosts or when explicitly allowed). Redirects from the storage are not followed.
+- **Who may download:** any active member of the organisation that knows the object ID. The ID is random and travels only inside encrypted descriptors; the package is encrypted to its recipient. A member whose certificate is revoked or lapsed gets 403 at once.
+- **Lifetime:** the relay deletes packages after the organisation's message retention (the reference relay: the retention an administrator sets, default 7 days). A descriptor may therefore outlive its package (404 `not_found`).
+- **What the relay learns:** the size of each package, which member uploaded it and which members asked for download links. It does not learn file names, types or content.
+- Only members of an organisation get links, in both access modes (section 10); keys without an active certificate get 403.

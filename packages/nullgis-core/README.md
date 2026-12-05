@@ -69,6 +69,23 @@ relay.stop_polling()       # non-blocking; cancels a parked long poll, revokes t
   `AuthenticatedRelayTransport.send()` uses its session, so the relay knows
   the sender and a relay in `members` mode accepts the message.
 
+- File links (since 0.15.0): members of an organisation whose relay stores
+  files ask it for a short-lived presigned URL for one package and move the
+  bytes directly to or from the storage (section 11 of the specification):
+
+```python
+from nullgis_core import file_ref, relay_auth
+
+link = relay_auth.request_upload(session, org_id, len(package))
+relay_auth.upload_package(link, package)
+descriptor = file_ref.FileRef(link.object, link.size).to_json()
+mgr.encrypt("Alice", descriptor, type=MessageType.FILE_DESCRIPTOR)
+
+ref = file_ref.parse(received_descriptor)       # recipient
+link = relay_auth.request_download(session, org_id, ref)
+package = relay_auth.download_package(link)
+```
+
 The unauthenticated `RelayTransport` was removed in 0.8.0. Relays require a
 mailbox session for reading and acknowledging.
 
@@ -178,7 +195,7 @@ derived Ed25519 keys differ from 0.10.0) and relay protocol
 | Value | `MessageType` | Meaning |
 |---|---|---|
 | 1 | `TEXT` | text shown to the user (default) |
-| 2 | `FILE_DESCRIPTOR` | message announcing a stored file package (body defined by the application) |
+| 2 | `FILE_DESCRIPTOR` | message announcing a stored file package (body: `file_ref` version 2 since 0.15.0, or defined by the application) |
 | 3 | `FILE_PACKAGE` | encrypted file package: a stored object, **not** a message |
 | 4–127 | – | reserved for future core types (read receipts, group headers, key rotation) |
 | 128–255 | – | application-specific, opaque to the core |

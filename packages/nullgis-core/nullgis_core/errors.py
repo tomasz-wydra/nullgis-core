@@ -143,7 +143,8 @@ class RelayRejected(RelayError):
 
     ``reason`` is the relay's machine-readable code (``"unknown_org"``,
     ``"invalid_directory"``, ``"stale_version"``, ``"version_conflict"``,
-    ``"too_large"``) or ``""``; ``stored_version`` is the version the relay
+    ``"too_large"``; for file links also ``"files_disabled"``, ``"not_found"``,
+    ``"invalid_request"`` and, from the storage, ``"storage_rejected"``) or ``""``; ``stored_version`` is the version the relay
     keeps, when it says.
     """
 
@@ -225,3 +226,17 @@ class GroupPermissionError(OrgError):
 
 class ReplayStoreError(NullgisError):
     """The local register of received messages cannot be read or written."""
+
+
+# ── file references (since 0.15.0) ────────────────────────────────
+
+class FileRefError(NullgisError):
+    """A file descriptor cannot be used."""
+
+
+class InvalidFileRef(FileRefError):
+    """Not a file descriptor of this library, or its fields are malformed."""
+
+
+class UnsupportedFileRef(InvalidFileRef):
+    """A file descriptor of a newer version or an unknown storage kind."""

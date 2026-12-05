@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-from . import envelope, group, keyfile, keys, org, qr_payload, relay_auth, signing
+from . import envelope, file_ref, group, keyfile, keys, org, qr_payload, relay_auth, signing
 from .encryption_manager import (
     EncryptionManager,
     ContactInfo,
@@ -22,7 +22,13 @@ from .relay_auth import (
     send_message,
     publish_directory,
     fetch_directory,
+    FileLink,
+    request_upload,
+    request_download,
+    upload_package,
+    download_package,
 )
+from .file_ref import FileRef
 from .errors import (
     NullgisError,
     KeyStoreError,
@@ -53,6 +59,9 @@ from .errors import (
     QrPayloadError,
     InvalidQrPayload,
     UnsupportedQrPayload,
+    FileRefError,
+    InvalidFileRef,
+    UnsupportedFileRef,
     OrgError,
     InvalidOrgDocument,
     UnsupportedOrgDocument,
@@ -67,7 +76,9 @@ __all__ = [
     "fingerprint_for_pubkey", "normalize_fingerprint",
     "AuthenticatedRelayTransport", "RelaySession", "send_message", "pubkey_to_hash",
     "publish_directory", "fetch_directory",
-    "keyfile", "keys", "envelope", "group", "org", "qr_payload", "relay_auth", "signing",
+    "FileLink", "request_upload", "request_download", "upload_package", "download_package",
+    "FileRef",
+    "keyfile", "keys", "envelope", "group", "file_ref", "org", "qr_payload", "relay_auth", "signing",
     "ContactCard", "Invite",
     "EncryptedMessage", "DecryptedMessage", "MessageType",
     "ReplayStore", "MemoryReplayStore", "JsonFileReplayStore",
@@ -85,6 +96,7 @@ __all__ = [
     "RelayRequestStopped", "LocalDeliveryError",
     "SignatureError",
     "QrPayloadError", "InvalidQrPayload", "UnsupportedQrPayload",
+    "FileRefError", "InvalidFileRef", "UnsupportedFileRef",
     "OrgError", "InvalidOrgDocument", "UnsupportedOrgDocument",
     "OrgVerificationError", "DirectoryRollback", "DirectoryConflict",
     "GroupPermissionError",
