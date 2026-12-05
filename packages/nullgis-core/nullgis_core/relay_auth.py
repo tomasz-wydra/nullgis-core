@@ -33,6 +33,12 @@ The organisation directory (:func:`publish_directory`, :func:`fetch_directory`,
 since 0.12.0) uses the same relay: anyone may publish a directory signed by an
 organisation key the relay is configured for, and only members fetch it.
 
+File links (:func:`request_upload`, :func:`request_download`, since 0.15.0):
+a member asks the relay of its organisation for a short-lived presigned URL to
+upload or download one encrypted package (:mod:`nullgis_core.file_ref`), and
+moves the bytes with :func:`upload_package` / :func:`download_package`
+directly to and from the storage. Storage credentials stay on the relay.
+
 The full client-side protocol is specified in ``docs/relay-auth.md`` of this
 repository.
 """
@@ -49,6 +55,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -57,9 +64,10 @@ from nacl.encoding import Base64Encoder
 from nacl.exceptions import CryptoError
 from nacl.public import PrivateKey, SealedBox
 
-from . import keys, org
+from . import file_ref, keys, org
 from ._cancellable_http import CancellableRelayHTTP
 from .errors import (
+    InvalidFileRef,
     LocalDeliveryError,
     RelayAuthError,
     RelayInsecureTransportError,
@@ -948,3 +956,182 @@ def fetch_directory(session: RelaySession, org_id: str) -> bytes | None:
     if len(resp.content) > org.MAX_DIRECTORY_BYTES:
         raise RelayUnavailable("directory response too large")
     return resp.content
+
+
+# ─────────────────────────────────────────────────────────────────
+# File links (since 0.15.0)
+# ─────────────────────────────────────────────────────────────────
+
+FILE_LINK_TIMEOUT = 20.0
+FILE_TRANSFER_TIMEOUT = 120.0   # per read/write, not for the whole transfer
+_CHUNK = 64 * 1024
+
+
+@dataclass(frozen=True)
+class FileLink:
+    """A presigned URL from the relay for one package (section 11 of
+    ``docs/relay-auth.md``). ``url`` is a bearer credential until
+    ``expires_at``: do not log it or store it."""
+
+    object: str
+    url: str
+    size: int
+    expires_at: datetime
+
+    def __repr__(self) -> str:      # keep the signed URL out of logs and tracebacks
+        return (f"FileLink(object={self.object!r}, size={self.size}, "
+                f"expires_at={self.expires_at.isoformat()})")
+
+
+def _files_path(org_id: str, what: str) -> str:
+    return _directory_path(org_id).rsplit("/", 1)[0] + f"/files/{what}"
+
+
+def _file_link(session: RelaySession, org_id: str, what: str, body: dict,
+               size: int | None) -> FileLink:
+    resp, _ = session.request("POST", _files_path(org_id, what), timeout=FILE_LINK_TIMEOUT,
+                              json=body)
+    if resp.status_code in (400, 404, 413):
+        raise _rejected(resp)
+    if resp.status_code != 200:
+        raise RelayUnavailable(f"HTTP {resp.status_code}")
+    try:
+        data = resp.json()
+    except ValueError:
+        raise RelayUnavailable("file link response is not JSON") from None
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        raise RelayUnavailable("relay did not issue a file link")
+    try:
+        obj = file_ref.check_object_id(data.get("object", body.get("object")))
+        link_size = file_ref.check_size(data.get("size", size))
+        expires_at = _parse_utc(data.get("expires_at"))
+    except (InvalidFileRef, RelayAuthError):
+        raise RelayUnavailable("malformed file link from relay") from None
+    if "object" in body and obj != body["object"]:
+        raise RelayUnavailable("relay answered for another object")
+    if size is not None and link_size != size:
+        raise RelayUnavailable("relay answered with another size")
+    url = data.get("url")
+    if not isinstance(url, str) or len(url) > 8192:
+        raise RelayUnavailable("malformed file link from relay")
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+        raise RelayUnavailable("malformed file link from relay")
+    check_transport_security(url, session._allow_insecure_http)
+    return FileLink(obj, url, link_size, expires_at)
+
+
+def request_upload(session: RelaySession, org_id: str, size: int) -> FileLink:
+    """Ask the relay of organisation ``org_id`` for a link to upload one
+    package of exactly ``size`` bytes (``POST /org/<org_id>/files/upload``).
+
+    The relay picks the object ID; put it in the descriptor
+    (:class:`nullgis_core.file_ref.FileRef`) only after
+    :func:`upload_package` succeeded.
+
+    :raises RelayRejected: ``files_disabled`` (404, the relay offers no file
+        storage), ``unknown_org`` (404), ``too_large`` (413),
+        ``invalid_request`` (400).
+    :raises RelayPermissionError: 403, the mailbox is not an active member.
+    :raises RelayRateLimited: 429; the daily quota of this member is used up
+        when ``retry_after`` is long.
+    :raises RelayInsecureTransportError: the link is plain HTTP to a remote
+        host and the session does not allow insecure HTTP.
+    :raises RelayUnavailable: network error, 5xx, or a malformed answer.
+    """
+    file_ref.check_size(size)
+    return _file_link(session, org_id, "upload", {"size": size}, size)
+
+
+def request_download(session: RelaySession, org_id: str, ref: file_ref.FileRef) -> FileLink:
+    """Ask the relay for a link to download the package of ``ref``
+    (``POST /org/<org_id>/files/download``).
+
+    :raises RelayRejected: ``not_found`` (404, unknown or expired object),
+        ``files_disabled`` / ``unknown_org`` (404).
+    :raises RelayPermissionError: 403, the mailbox is not an active member.
+    :raises RelayUnavailable: network error, 5xx, a malformed answer, or a
+        size other than the descriptor's.
+    """
+    return _file_link(session, org_id, "download", {"object": ref.object}, ref.size)
+
+
+def _storage_client(factory: ClientFactory | None, timeout: float) -> httpx.Client:
+    return (factory or httpx.Client)(timeout=timeout, follow_redirects=False)
+
+
+def upload_package(link: FileLink, data: bytes, *, client_factory: ClientFactory | None = None,
+                   timeout: float = FILE_TRANSFER_TIMEOUT,
+                   progress: Callable[[int], None] | None = None) -> None:
+    """``PUT`` the package to the storage behind ``link``.
+
+    No ``Authorization`` and no ``Content-Type`` header: the link carries the
+    signature, and the signed request has only ``Content-Length``.
+
+    :raises ValueError: ``data`` is not ``link.size`` bytes long.
+    :raises RelayRejected: the storage refused the link (``storage_rejected``,
+        e.g. expired); ask for a new link.
+    :raises RelayUnavailable: network error or 5xx.
+    """
+    if len(data) != link.size:
+        raise ValueError("package size differs from the size the link was issued for")
+    sent = 0
+
+    def body():
+        nonlocal sent
+        for start in range(0, len(data), _CHUNK):
+            chunk = data[start:start + _CHUNK]
+            yield chunk
+            sent += len(chunk)
+            if progress:
+                progress(min(99, sent * 100 // len(data)))
+
+    try:
+        with _storage_client(client_factory, timeout) as client:
+            resp = client.put(link.url, content=body(),
+                              headers={"Content-Length": str(len(data))})
+    except httpx.HTTPError as exc:
+        raise RelayUnavailable(type(exc).__name__) from None
+    _storage_status(resp)
+    if progress:
+        progress(100)
+
+
+def download_package(link: FileLink, *, client_factory: ClientFactory | None = None,
+                     timeout: float = FILE_TRANSFER_TIMEOUT,
+                     progress: Callable[[int], None] | None = None) -> bytes:
+    """``GET`` the package behind ``link``; exactly ``link.size`` bytes.
+
+    :raises RelayRejected: the storage refused the link (``storage_rejected``)
+        or has no such object (``not_found``).
+    :raises RelayUnavailable: network error, 5xx, or a body that is longer or
+        shorter than ``link.size``.
+    """
+    out = bytearray()
+    try:
+        with _storage_client(client_factory, timeout) as client, \
+                client.stream("GET", link.url) as resp:
+            _storage_status(resp)
+            for chunk in resp.iter_bytes(_CHUNK):
+                if len(out) + len(chunk) > link.size:
+                    raise RelayUnavailable("package is larger than announced")
+                out.extend(chunk)
+                if progress:
+                    progress(min(99, len(out) * 100 // link.size))
+    except httpx.HTTPError as exc:
+        raise RelayUnavailable(type(exc).__name__) from None
+    if len(out) != link.size:
+        raise RelayUnavailable("package is shorter than announced")
+    if progress:
+        progress(100)
+    return bytes(out)
+
+
+def _storage_status(resp: httpx.Response) -> None:
+    if 200 <= resp.status_code < 300:
+        return
+    if resp.status_code == 404:
+        raise RelayRejected(404, "not_found")
+    if resp.status_code in (400, 403, 411, 412):
+        raise RelayRejected(resp.status_code, "storage_rejected")
+    raise RelayUnavailable(f"storage HTTP {resp.status_code}")

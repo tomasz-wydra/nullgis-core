@@ -1,0 +1,26 @@
+{
+  "comment": "File descriptor v2 (docs/relay-auth.md section 11). 'valid' parse to the given object and size and serialise back to 'json' byte for byte; 'invalid' raise InvalidFileRef, 'unsupported' raise UnsupportedFileRef (a subclass).",
+  "valid": [
+    {"json": "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":1,\"store\":\"relay\",\"v\":2}",
+     "object": "AAAAAAAAAAAAAAAAAAAAAA", "size": 1},
+    {"json": "{\"object\":\"3q2-7_-u3q2-7_-u3q2-7_-u3q2-7_-u3q2-7_-u3q0\",\"size\":61605008,\"store\":\"relay\",\"v\":2}",
+     "object": "3q2-7_-u3q2-7_-u3q2-7_-u3q2-7_-u3q2-7_-u3q0", "size": 61605008}
+  ],
+  "invalid": [
+    "[]",
+    "not json",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":0,\"store\":\"relay\",\"v\":2}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":\"1\",\"store\":\"relay\",\"v\":2}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":true,\"store\":\"relay\",\"v\":2}",
+    "{\"object\":\"short\",\"size\":1,\"store\":\"relay\",\"v\":2}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAA/A\",\"size\":1,\"store\":\"relay\",\"v\":2}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":1,\"store\":\"relay\",\"v\":2,\"name\":\"x\"}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"store\":\"relay\",\"v\":2}"
+  ],
+  "unsupported": [
+    "{\"format\":\"nullgis-file-reference\",\"object_ref\":\"0f8e8b9c-1d2e-4f50-8a6b-7c8d9e0f1a2b\",\"version\":1}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":1,\"store\":\"relay\",\"v\":3}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":1,\"store\":\"s3\",\"v\":2}",
+    "{\"object\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"size\":1,\"store\":\"relay\",\"v\":true}"
+  ]
+}

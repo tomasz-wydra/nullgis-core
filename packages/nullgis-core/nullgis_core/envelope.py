@@ -137,8 +137,10 @@ class MessageType(IntEnum):
     """UTF-8 text meant to be shown to the user."""
 
     FILE_DESCRIPTOR = 2
-    """Announces a stored file package; the body is an application-defined
-    reference (NULLGIS: JSON with an opaque ``object_ref``). A message."""
+    """Announces a stored file package. The body is a
+    :mod:`nullgis_core.file_ref` descriptor (version 2, since 0.15.0) or an
+    application-defined reference (NULLGIS version 1: JSON with an opaque
+    ``object_ref``). A message."""
 
     FILE_PACKAGE = 3
     """An encrypted file package (``.hbx`` content, S3 object). A stored
