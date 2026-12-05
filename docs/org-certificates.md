@@ -193,7 +193,7 @@ A key change of an organisation member is confirmed by the organisation and SHOU
 
 **Enforcement is the recipient's job.** The relay cannot see group headers and is not trusted; any member can technically encrypt a message to any other member. A receiving client MUST check the sender, identified by the authenticated sender key of the envelope, against the group definition in its current directory (`Directory.check_group_sender`) and reject a group message from a sender without the right, visibly. Group recipients are the active certificates of the group's members (`Directory.group_recipients`); certificates that are not yet valid or have lapsed are excluded.
 
-Group message sending itself (a per-recipient envelope plus a group header signed by the sender, and read receipts) is a later step; the group definition format above is complete already so that it does not change when sending is added.
+Group message sending (a per-recipient envelope with a group header signed by the sender, and receipts) is specified in [group-messages.md](group-messages.md) (`nullgis-core` 0.13.0); the group definition format above did not change for it.
 
 ## 7. Invitation (QR type `invite`)
 
@@ -274,6 +274,8 @@ New core content types of the message envelope (`nullgis_core.envelope.MessageTy
 | 4 | `ORG_CERTIFICATE` | administrator → member | canonical signed certificate JSON |
 | 5 | `ORG_DIRECTORY_CHANGED` | administrator → members | `{"org_id":"<org_id>","v":1,"version":<n>}` (canonical) |
 | 6 | `ORG_RENEWAL_REQUEST` | member → administrator | renewal request JSON (8.4) |
+
+Types 7 (`GROUP_MESSAGE`) and 8 (`GROUP_RECEIPT`), since 0.13.0, are specified in [group-messages.md](group-messages.md).
 
 They are ordinary messages: receive window and replay register apply. `ORG_DIRECTORY_CHANGED` carries no authority; it only tells the client to fetch the directory now instead of at the next poll, for example after an urgent revocation.
 

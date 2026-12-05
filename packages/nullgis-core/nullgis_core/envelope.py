@@ -157,6 +157,15 @@ class MessageType(IntEnum):
     """Member → administrator: renew a certificate
     (:func:`nullgis_core.org.create_renewal_request`). Since 0.12.0."""
 
+    GROUP_MESSAGE = 7
+    """Member → each member of a group: a signed group message
+    (:func:`nullgis_core.group.create_message`), one envelope per recipient.
+    Since 0.13.0."""
+
+    GROUP_RECEIPT = 8
+    """Group member → the sender of group messages: delivered / read /
+    acknowledged (:func:`nullgis_core.group.create_receipt`). Since 0.13.0."""
+
 
 def _check_type(content_type: int) -> int:
     """Validate a content type value; return it as int (or MessageType)."""

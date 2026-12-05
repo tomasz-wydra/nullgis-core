@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-from . import envelope, keyfile, keys, org, qr_payload, relay_auth, signing
+from . import envelope, group, keyfile, keys, org, qr_payload, relay_auth, signing
 from .encryption_manager import (
     EncryptionManager,
     ContactInfo,
@@ -67,7 +67,7 @@ __all__ = [
     "fingerprint_for_pubkey", "normalize_fingerprint",
     "AuthenticatedRelayTransport", "RelaySession", "send_message", "pubkey_to_hash",
     "publish_directory", "fetch_directory",
-    "keyfile", "keys", "envelope", "org", "qr_payload", "relay_auth", "signing",
+    "keyfile", "keys", "envelope", "group", "org", "qr_payload", "relay_auth", "signing",
     "ContactCard", "Invite",
     "EncryptedMessage", "DecryptedMessage", "MessageType",
     "ReplayStore", "MemoryReplayStore", "JsonFileReplayStore",

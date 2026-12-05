@@ -17,6 +17,7 @@ nullgis-core/
         │   ├── qr_payload.py           # Versioned QR code content (contact cards, invitations)
         │   ├── signing.py              # Ed25519 signing key derived from the identity
         │   ├── org.py                  # Organisation certificates, signed directory, groups, enrolment
+        │   ├── group.py                # Group messages and receipts (delivered / read / acknowledged)
         │   ├── relay_auth.py           # Relay client: send, mailbox auth, long polling, ACK
         │   └── errors.py               # Domain exceptions
         └── tests/
@@ -32,7 +33,7 @@ nullgis-core/
 
 Known limitations and how to report a vulnerability: see [SECURITY.md](SECURITY.md).
 
-Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox authentication](docs/relay-auth.md), [organisation certificates, directory and enrolment](docs/org-certificates.md).
+Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox authentication](docs/relay-auth.md), [organisation certificates, directory and enrolment](docs/org-certificates.md), [group messages and receipts](docs/group-messages.md).
 
 ## Development
 
