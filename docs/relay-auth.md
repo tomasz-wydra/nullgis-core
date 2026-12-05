@@ -160,9 +160,9 @@ A client MUST NOT offer a general "decrypt any sealed box" operation. The challe
 
 - `to` and `payload` are required. `from` is optional; it lets the receiver find the sender among its contacts before decrypting.
 - Since 0.14.0 a client that holds the sender mailbox's private key SHOULD send with `Authorization: Bearer <access_token>` of that mailbox's session on this relay (5.4: renew once on 401). The relay then records the session's mailbox as the sender. `from`, if present, MUST equal the session's mailbox id; a relay rejects a mismatch with **400**. Relays older than this version ignore the header.
-- A client that cannot establish a session for a protocol reason (5.3) MAY send without one, as before 0.14.0. A **403** from `/auth/challenge` or `/auth/verify` means the relay accepts only members (section 10); sending without a session will not help.
+- A client that cannot establish a session for a protocol reason (5.3) MAY send without one, as before 0.14.0. A **403** from `/auth/challenge` or `/auth/verify` means the relay refuses this key (section 10: a revoked key in `members` mode); sending without a session will not help.
 - Success: **202** `{"ok": true, "id": "<relay message id>"}`. Clients MUST treat any other answer, or an answer without `"ok": true`, as not delivered.
-- Errors: 400 (malformed body or ids, `from` not the session's mailbox), 401 (invalid session; in `members` mode also: no session), 403 (`members` mode: the sender or the recipient is not an active member of an organisation they share), 413 (payload or body too large for this relay), 429 (rate limit or recipient queue full; honour `Retry-After` when present).
+- Errors: 400 (malformed body or ids, `from` not the session's mailbox), 401 (invalid session; in `members` mode also: no session), 403 (`members` mode: sender and recipient share no organisation, and the recipient is not an administrator), 413 (payload or body too large for this relay), 429 (rate limit or recipient queue full; honour `Retry-After` when present).
 
 ### 6.2 Poll: `GET /messages/<recipient_hash>` (authenticated)
 
@@ -265,10 +265,12 @@ A relay runs in one of two access modes, chosen by its operator. Clients cannot 
 
 | | `open` (default) | `members` |
 |---|---|---|
-| `/auth/challenge`, `/auth/verify` | any key | only a key that is the `box_key` of an active certificate (valid, or expired within the 30-day grace period) in the directory of an organisation the relay serves; otherwise **403** |
-| `POST /messages` | session optional | session required (**401** without one); sender and recipient must be active members of a common organisation (**403** otherwise) |
+| `/auth/challenge`, `/auth/verify` | any key | any key except a revoked one (**403**): a key whose certificate is on a revocation list of an organisation the relay serves and that has no active certificate in another one |
+| `POST /messages` | session optional | session required (**401** without one); allowed when sender and recipient are active members of a common organisation, or when the recipient is an active administrator (role `admin`) of an organisation the relay serves; **403** otherwise |
+
+An active certificate is valid, or expired within the 30-day grace period. A key without one (a device that is joining, a member removed from the directory, a certificate expired beyond the grace period) can thus write only to administrators: this is how a join request (org-certificates.md) reaches the administrator. Nobody can write to its mailbox until the administrator issues a certificate and publishes the directory, so administrators SHOULD publish the directory before sending the certificate. A relay MAY rate-limit such keys more strictly (`nullgis-server` 0.3.1: 10 messages per hour by default). Before `nullgis-server` 0.3.1 a key without an active certificate could not log in at all, so joining was impossible in `members` mode.
 | poll, acknowledge, directory | as in sections 6 and 9 | as in sections 6 and 9 |
 
-When a newly published directory (9.1) no longer contains a certificate, the relay SHOULD end that key's sessions and delete the messages waiting in its mailbox, in both modes: the administrator's intent is clear, and the receivers would reject the key anyway. In `members` mode the key can then no longer log in. A client whose session ends this way receives **401**, renews (5.4) and gets **403**.
+When a newly published directory (9.1) no longer contains a certificate, the relay SHOULD end that key's sessions and delete the messages waiting in its mailbox, in both modes: the administrator's intent is clear, and the receivers would reject the key anyway. In `members` mode a revoked key can then no longer log in: a client whose session ends this way receives **401**, renews (5.4) and gets **403**. A key removed without revocation may log in again, but writes only to administrators.
 
 The relay remains untrusted (section 1): a relay that ignores the mode or a revocation can still store and deliver messages. Clients MUST keep checking certificates and revocations against the directory themselves (org-certificates.md).
