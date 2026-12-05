@@ -259,7 +259,7 @@ If someone intercepted the invitation and sent their own request, their keys dif
 
 ### 8.3. Certificate delivery
 
-After approval the administrator signs the certificate, publishes a new directory and sends the certificate to the new device as an envelope (v3) of type `ORG_CERTIFICATE`, whose body is the canonical certificate JSON. The device accepts it because the envelope comes from `admin_key` known from the invitation, then verifies the certificate with the pinned organisation key and checks that `box_key` and `sign_key` are its own.
+After approval the administrator signs the certificate, publishes a new directory and sends the certificate to the new device as an envelope ([message-envelope.md](message-envelope.md)) of type `ORG_CERTIFICATE`, whose body is the canonical certificate JSON. The device accepts it because the envelope comes from `admin_key` known from the invitation, then verifies the certificate with the pinned organisation key and checks that `box_key` and `sign_key` are its own.
 
 ### 8.4. Renewal request
 

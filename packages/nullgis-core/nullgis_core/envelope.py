@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Versioned message envelope (format v3).
+"""Versioned message envelope (format v4).
 
 Until 0.4.0 a message was a bare NaCl ``Box`` ciphertext in base64: no version,
 no message ID and no timestamp, so a receiver could neither evolve the format
 nor tell a replayed message from a new one. 0.5.0 introduced envelope v1;
-0.6.0 replaced it with v2, which added a content type; 0.10.0 replaces it with
-v3, which adds the sender's public key. Only v3 is accepted: bare 0.4.0
-ciphertexts and v1/v2 envelopes (never shipped in a client release) are
-rejected.
+0.6.0 replaced it with v2, which added a content type; 0.10.0 with v3, which
+added the sender's public key; 0.16.0 replaces it with v4, which adds a
+sequence number (:mod:`nullgis_core.sequence`). Only v4 is accepted: bare
+0.4.0 ciphertexts and v1–v3 envelopes are rejected (v3 shipped only in test
+builds, never with organisation mode).
 
 Wire format (the whole thing is standard base64 for transport)::
 
     offset  len  field
     0       4    magic   = b"NGM1"   (format family; the version byte follows)
-    4       1    version = 3
+    4       1    version = 4
     5       ..   Box(nonce || ciphertext)   X25519 + XSalsa20-Poly1305
 
 Plaintext inside the ``Box``::
@@ -25,7 +26,18 @@ Plaintext inside the ``Box``::
     38      16   message ID (random, os.urandom)
     54      8    sender timestamp, milliseconds since the Unix epoch
                  (uint64 big-endian)
-    62      ..   body, UTF-8
+    62      8    series (epoch) of the sender device, random; zeros for a
+                 file package
+    70      8    sequence number for this recipient in that series
+                 (uint64 big-endian, from 1); 0 for a file package
+    78      ..   body, UTF-8
+
+Why a sequence number (new in v4): the replay register rejects a second copy
+of an envelope but says nothing about envelopes that never arrive. With a
+number per (sender device, recipient) inside the ciphertext, the receiver
+notices gaps, reordering and two devices sending with one key, and the relay
+can neither hide nor fake them. Rules and the receiver's algorithm:
+:mod:`nullgis_core.sequence`.
 
 Why the sender's key is inside (new in v3): the shared key of a NaCl ``Box``
 is the same in both directions, ``Box(a_sk, b_pk) == Box(b_sk, a_pk)``, so
@@ -90,6 +102,7 @@ from nacl.exceptions import CryptoError
 from nacl.public import Box, PrivateKey, PublicKey
 
 from . import keyfile
+from .sequence import EPOCH_SIZE, Observation, SequenceNumber
 from .errors import (
     DecryptionError,
     InvalidCiphertextFormat,
@@ -102,14 +115,17 @@ from .errors import (
 )
 
 MAGIC = b"NGM1"
-VERSION = 3
+VERSION = 4
 _HEADER = struct.Struct(">4sB")                 # magic, version
 HEADER = _HEADER.pack(MAGIC, VERSION)
 MESSAGE_ID_SIZE = 16
 SENDER_KEY_SIZE = PublicKey.SIZE                # 32
-_INNER = struct.Struct(f">{_HEADER.size}sB{SENDER_KEY_SIZE}s{MESSAGE_ID_SIZE}sQ")
+_INNER = struct.Struct(
+    f">{_HEADER.size}sB{SENDER_KEY_SIZE}s{MESSAGE_ID_SIZE}sQ{EPOCH_SIZE}sQ")
+_NO_EPOCH = bytes(EPOCH_SIZE)
 # Bytes the envelope adds around the body: outer header, nonce, Poly1305 tag
-# and the inner header (header copy, type, sender key, message ID, timestamp).
+# and the inner header (header copy, type, sender key, message ID, timestamp,
+# series and sequence number).
 OVERHEAD = _HEADER.size + Box.NONCE_SIZE + 16 + _INNER.size
 _MIN_BOX_SIZE = Box.NONCE_SIZE + 16             # nonce + Poly1305 tag
 
@@ -192,6 +208,7 @@ class EncryptedMessage:
     message_id: str          # 32 lowercase hex characters
     timestamp_ms: int
     type: int = MessageType.TEXT
+    sequence: SequenceNumber | None = None    # None only for a file package
 
 
 @dataclass(frozen=True)
@@ -205,6 +222,11 @@ class DecryptedMessage:
     timestamp_ms: int
     type: int = MessageType.TEXT
     """:class:`MessageType` for core types, plain ``int`` for 128–255."""
+    sequence: SequenceNumber | None = None
+    """Series and number of the envelope; ``None`` only for a file package."""
+    observation: Observation | None = None
+    """Set by :class:`~nullgis_core.EncryptionManager` once the message is
+    recorded: what the number says about missing or reordered envelopes."""
 
     @property
     def sent_at(self) -> datetime:
@@ -233,6 +255,7 @@ def seal(
     text: str,
     *,
     type: int = MessageType.TEXT,  # noqa: A002 - mirrors the wire field
+    sequence: SequenceNumber | None = None,
     message_id: bytes | None = None,
     timestamp_ms: int | None = None,
     clock: Clock = time.time,
@@ -243,8 +266,16 @@ def seal(
     The sender key written into the envelope is derived from
     ``my_private_key``, so a caller cannot claim another sender.
 
+    ``sequence`` is required for every type except
+    :attr:`MessageType.FILE_PACKAGE`, which must have none: take it from the
+    device's :class:`~nullgis_core.sequence.SequenceStore` for this recipient
+    and save the counter before the envelope is sent.
+
     ``message_id`` and ``timestamp_ms`` exist for tests and for re-sending the
     *same* logical message; normal callers leave them out.
+
+    :raises ValueError: a message type without ``sequence``, or a file
+        package with one.
 
     :raises UnsupportedMessageType: ``type`` is 0, outside 0–255 or an
         undefined core type.
@@ -261,8 +292,18 @@ def seal(
     if not 0 <= timestamp_ms <= MAX_TIMESTAMP_MS:
         raise ValueError(f"timestamp_ms must be between 0 and {MAX_TIMESTAMP_MS}")
 
+    if content_type == MessageType.FILE_PACKAGE:
+        if sequence is not None:
+            raise ValueError("a file package carries no sequence number")
+        epoch, number = _NO_EPOCH, 0
+    else:
+        if not isinstance(sequence, SequenceNumber):
+            raise ValueError("messages need a sequence number (nullgis_core.sequence)")
+        epoch, number = sequence.epoch, sequence.number
+
     sender_key = bytes(my_private_key.public_key)
-    inner = _INNER.pack(HEADER, content_type, sender_key, message_id, timestamp_ms)
+    inner = _INNER.pack(HEADER, content_type, sender_key, message_id, timestamp_ms,
+                        epoch, number)
     box = Box(my_private_key, recipient_public_key)
     wire = HEADER + bytes(box.encrypt(inner + text.encode("utf-8")))
     return EncryptedMessage(
@@ -270,6 +311,7 @@ def seal(
         message_id=message_id.hex(),
         timestamp_ms=timestamp_ms,
         type=content_type,
+        sequence=sequence,
     )
 
 
@@ -355,9 +397,8 @@ def open_envelope(
 
     if len(inner) < _INNER.size:
         raise DecryptionError("Odszyfrowana koperta jest niekompletna.")
-    inner_header, content_type, sender_key, message_id, timestamp_ms = _INNER.unpack(
-        inner[: _INNER.size]
-    )
+    inner_header, content_type, sender_key, message_id, timestamp_ms, epoch, number = (
+        _INNER.unpack(inner[: _INNER.size]))
     if not hmac.compare_digest(inner_header, raw[: _HEADER.size]):
         raise DecryptionError(
             "Nagłówek koperty nie zgadza się z zaszyfrowaną treścią."
@@ -374,6 +415,16 @@ def open_envelope(
         # because file packages skip the receive window.
         raise DecryptionError("Znacznik czasu w kopercie jest poza zakresem.")
     content_type = _check_type(content_type)
+    if content_type == MessageType.FILE_PACKAGE:
+        if epoch != _NO_EPOCH or number != 0:
+            raise DecryptionError("Pakiet pliku z numerem sekwencyjnym — odrzucono.")
+        sequence = None
+    else:
+        try:
+            sequence = SequenceNumber(epoch, number)
+        except ValueError:
+            raise DecryptionError(
+                "Wiadomość bez poprawnego numeru sekwencyjnego — odrzucono.") from None
     if allowed_types is not None and content_type not in allowed_types:
         raise UnexpectedMessageType(
             f"Nieoczekiwany typ treści ({content_type}) w tym miejscu."
@@ -385,7 +436,7 @@ def open_envelope(
             "Odszyfrowana treść nie jest poprawnym tekstem UTF-8."
         ) from exc
     return DecryptedMessage(text=text, message_id=message_id.hex(),
-                            timestamp_ms=timestamp_ms, type=content_type)
+                            timestamp_ms=timestamp_ms, type=content_type, sequence=sequence)
 
 
 def check_freshness(

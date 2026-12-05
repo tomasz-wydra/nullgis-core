@@ -14,6 +14,7 @@ nullgis-core/
         │   ├── encryption_manager.py   # NaCl keypairs, contacts, encrypt/decrypt, TOFU
         │   ├── keyfile.py              # Versioned private key file (Argon2id + SecretBox)
         │   ├── envelope.py             # Versioned message envelope, replay protection
+        │   ├── sequence.py             # Sequence numbers: loss, reorder and clone detection
         │   ├── qr_payload.py           # Versioned QR code content (contact cards, invitations)
         │   ├── signing.py              # Ed25519 signing key derived from the identity
         │   ├── org.py                  # Organisation certificates, signed directory, groups, enrolment
@@ -26,14 +27,14 @@ nullgis-core/
 ## Security Model
 
 - **NaCl Box** (X25519 + XSalsa20-Poly1305) — authenticated E2E encryption
-- Versioned message envelope with message ID and timestamp inside the ciphertext; replayed messages are rejected locally
+- Versioned message envelope with message ID, timestamp and sequence number inside the ciphertext; replayed messages are rejected locally, lost and reordered ones are detected (since 0.16.0)
 - Private key never leaves the device; optional Argon2id passphrase protection at rest
 - Relay server sees only: SHA-256 key hashes + encrypted blobs
 - No accounts, no phone numbers, no telemetry
 
 Known limitations and how to report a vulnerability: see [SECURITY.md](SECURITY.md).
 
-Protocol specifications are in [`docs/`](docs/): [relay protocol and mailbox authentication](docs/relay-auth.md), [organisation certificates, directory and enrolment](docs/org-certificates.md), [group messages and receipts](docs/group-messages.md).
+Protocol specifications are in [`docs/`](docs/): [message envelope and sequence numbers](docs/message-envelope.md), [relay protocol and mailbox authentication](docs/relay-auth.md), [organisation certificates, directory and enrolment](docs/org-certificates.md), [group messages and receipts](docs/group-messages.md).
 
 ## Development
 

@@ -1,0 +1,181 @@
+{
+  "description": "NULLGIS message envelope v4 (sequence numbers) and sequence observation test vectors (nullgis-core 0.16.0). Keys are test-only; never use them for anything else.",
+  "sender_private_key": "UVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE=",
+  "sender_public_key": "rZCKinCKygdYjNp8TtPkTUlmqAqauy8eS7rFPGdBTjQ=",
+  "recipient_private_key": "UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI=",
+  "recipient_public_key": "9osFugP3GF4bqIh4aC+N0LFRWPYFCInJSB15wtfS+gc=",
+  "envelopes": [
+    {
+      "type": 1,
+      "message_id": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+      "timestamp_ms": 1796000000000,
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 1,
+      "text": "Pierwsza wiadomość",
+      "inner_hex": "4e474d310401ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1000001a229f12800a1b2c3d4e5f6071800000000000000015069657277737a6120776961646f6d6fc59bc487",
+      "ciphertext": "TkdNMQQBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGO20mB7Vk0qN29JW9p6WQt58elz3UBSVp1mYSc3wO3eRaQygZLCdP8xklv/hQ6sl0r3ZHTADxY1SNGbMgLDXuc8EsuVGjPBb/wG+zzRjzErhU+/oY4awccQQ3N6pJGMSYnC95T2Tf/AxOUmyzPQrZYxFI="
+    },
+    {
+      "type": 1,
+      "message_id": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+      "timestamp_ms": 1796000000000,
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 2,
+      "text": "Druga wiadomość",
+      "inner_hex": "4e474d310401ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2000001a229f12800a1b2c3d4e5f607180000000000000002447275676120776961646f6d6fc59bc487",
+      "ciphertext": "TkdNMQQCAgICAgICAgICAgICAgICAgICAgICAgLh5NBjEFx+93MZYhqHKnAx/prdEiKb7GmeiuuH5OLk8y/7KMpMIzaNG3ybUsz7vL3S/Bcz4gXQaaVy9YCFfLtmv0yfh3khYqtudYphaCDnBpi9/Lw91u4auGILwYHywAJfEcEjmwkplasLCHiE6hY="
+    },
+    {
+      "type": 3,
+      "message_id": "e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+      "timestamp_ms": 1796000000000,
+      "epoch": "0000000000000000",
+      "number": 0,
+      "text": "{\"file\":\"descriptor\"}",
+      "inner_hex": "4e474d310403ad908a8a708aca07588cda7c4ed3e44d4966a80a9abb2f1e4bbac53c67414e34e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3000001a229f12800000000000000000000000000000000007b2266696c65223a2264657363726970746f72227d",
+      "ciphertext": "TkdNMQQDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM2K0ql/dxRud6GjN+6Vh5R0vfDRHptxpBPZYQuQgYOHqH5RlaCq/L6O+xUoWeFWTklLccLbdnqvQnx1z8Lxir9ChTCVKOvv12b0ATvWL5N4pMbqLVOlAYUt1gLA9RtX7GDmvytbD5OGY114lh3GW/M6fpY"
+    }
+  ],
+  "observe": [
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 1,
+      "kind": "first",
+      "missing": 0,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 1,
+        "missing": [],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 2,
+      "kind": "in_order",
+      "missing": 0,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 2,
+        "missing": [],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 5,
+      "kind": "gap",
+      "missing": 2,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 5,
+        "missing": [
+          3,
+          4
+        ],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 4,
+      "kind": "late",
+      "missing": 0,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 5,
+        "missing": [
+          3
+        ],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 4,
+      "kind": "duplicate",
+      "missing": 0,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 5,
+        "missing": [
+          3
+        ],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 6,
+      "kind": "in_order",
+      "missing": 0,
+      "state": {
+        "epoch": "a1b2c3d4e5f60718",
+        "highest": 6,
+        "missing": [
+          3
+        ],
+        "untracked_below": 0,
+        "retired": []
+      }
+    },
+    {
+      "epoch": "0102030405060708",
+      "number": 3,
+      "kind": "new_epoch",
+      "missing": 2,
+      "state": {
+        "epoch": "0102030405060708",
+        "highest": 3,
+        "missing": [
+          1,
+          2
+        ],
+        "untracked_below": 0,
+        "retired": [
+          "a1b2c3d4e5f60718"
+        ]
+      }
+    },
+    {
+      "epoch": "a1b2c3d4e5f60718",
+      "number": 3,
+      "kind": "old_epoch",
+      "missing": 0,
+      "state": {
+        "epoch": "0102030405060708",
+        "highest": 3,
+        "missing": [
+          1,
+          2
+        ],
+        "untracked_below": 0,
+        "retired": [
+          "a1b2c3d4e5f60718"
+        ]
+      }
+    },
+    {
+      "epoch": "0102030405060708",
+      "number": 1,
+      "kind": "late",
+      "missing": 0,
+      "state": {
+        "epoch": "0102030405060708",
+        "highest": 3,
+        "missing": [
+          2
+        ],
+        "untracked_below": 0,
+        "retired": [
+          "a1b2c3d4e5f60718"
+        ]
+      }
+    }
+  ]
+}

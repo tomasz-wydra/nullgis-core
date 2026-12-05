@@ -10,7 +10,7 @@ Status: format version 1. This is a project specification, not an audited standa
 
 The first use is an incident: a shift manager sends one instruction to the whole crisis team and needs to know who received it, who opened it and who accepted it.
 
-- **Fan-out, no group key.** A group message is sent as one ordinary message envelope (format v3, `nullgis_core.envelope`) per recipient, each sealed with NaCl `Box` from the sender to that recipient. There is no shared group key and no group state to keep in sync (no MLS). The cost is one envelope per recipient, which is acceptable for crisis teams of tens to low hundreds of people.
+- **Fan-out, no group key.** A group message is sent as one ordinary message envelope (format v4 since 0.16.0, [message-envelope.md](message-envelope.md)) per recipient, each sealed with NaCl `Box` from the sender to that recipient. There is no shared group key and no group state to keep in sync (no MLS). The cost is one envelope per recipient, which is acceptable for crisis teams of tens to low hundreds of people.
 - **The group header is inside the ciphertext.** The relay sees N unrelated envelopes. It learns neither that they belong together, nor the group, nor its size.
 - **One signature for all copies.** The body, including the group header, is signed once with the sender's Ed25519 key. Every recipient gets byte-identical bodies, so copies can be compared later (for example in an exported incident record), and a body cannot be presented as addressed to another group.
 - **Recipients enforce rights.** As for group definitions, the receiving client checks the sender against its own verified directory; the relay is not trusted with any of it.

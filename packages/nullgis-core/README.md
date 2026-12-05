@@ -149,17 +149,19 @@ that is already taken instead of overwriting that contact.
 
 ## Message format and replay protection
 
-Every message is a versioned envelope (`nullgis_core.envelope`), format v3 since 0.10.0:
+Every message is a versioned envelope (`nullgis_core.envelope`), format v4 since 0.16.0
+(specification: `docs/message-envelope.md` in the repository):
 
 ```
-base64( "NGM1" | version=3 | Box(nonce || ciphertext) )
-Box plaintext: header copy (5 B) | content type (1 B) | sender public key (32 B) | message ID (16 random bytes) | timestamp ms (uint64 BE) | UTF-8 body
+base64( "NGM1" | version=4 | Box(nonce || ciphertext) )
+Box plaintext: header copy (5 B) | content type (1 B) | sender public key (32 B) | message ID (16 random bytes) | timestamp ms (uint64 BE) | series (8 B) | sequence number (uint64 BE) | UTF-8 body
 ```
 
 ```python
 from nullgis_core import envelope
 
-sealed = envelope.seal(my_private_key, recipient_public_key, "text")
+sealed = envelope.seal(my_private_key, recipient_public_key, "text",
+                      sequence=store.next_outgoing(recipient_id))
 opened = envelope.open_envelope(my_private_key, sender_public_key, sealed.ciphertext)
 ```
 
@@ -173,13 +175,13 @@ cannot claim another sender.
 The content type, sender key, message ID and timestamp are inside the
 ciphertext, so the relay sees none of them. The header is repeated inside the ciphertext because
 NaCl `Box` has no associated data; comparing the two copies binds the version
-to the authenticated content. The envelope adds 107 bytes (`envelope.OVERHEAD`).
+to the authenticated content. The envelope adds 123 bytes (`envelope.OVERHEAD`).
 Timestamps later than year 9999 (`envelope.MAX_TIMESTAMP_MS`) are rejected when
 opening, for file packages too, because they cannot be represented as a date.
 
 **Breaking changes:** bare `Box` ciphertexts written by 0.4.0 and earlier are
-rejected with `InvalidCiphertextFormat`, and v1 (0.5.0) and v2 (0.6.0–0.9.x)
-envelopes with `UnsupportedMessageFormat`. All parties must upgrade together.
+rejected with `InvalidCiphertextFormat`, and v1 (0.5.0), v2 (0.6.0–0.9.x) and v3
+(0.10.0–0.15.x) envelopes with `UnsupportedMessageFormat`. All parties must upgrade together.
 Since 0.10.0 `envelope.seal` and `envelope.open_envelope` take the two keys
 instead of a ready `Box`.
 
@@ -253,6 +255,32 @@ mgr.mark_seen("Alice", msg)
 Replay protection is local to one device: a second device of the same person
 keeps its own register, and wiping the data directory resets it (messages older
 than the window are still rejected).
+
+### Sequence numbers (since 0.16.0)
+
+Every message (all types except `FILE_PACKAGE`) carries the sender device's
+series and a number counted per recipient, inside the ciphertext
+(`nullgis_core.sequence`). `EncryptionManager` keeps the counters and what it
+has seen from each sender in `sequences.json` next to the key, and reports
+what each accepted message says:
+
+```python
+from nullgis_core import ObservationKind
+
+msg = mgr.decrypt_message("Alice", ciphertext)
+if msg.observation.kind is ObservationKind.GAP:
+    print(f"{msg.observation.missing} message(s) from Alice did not arrive")
+elif msg.observation.kind is ObservationKind.DUPLICATE:
+    print("two devices are sending with Alice's key")
+```
+
+Kinds: `FIRST`, `IN_ORDER`, `GAP`, `LATE` (fills an earlier gap), `DUPLICATE`,
+`NEW_EPOCH` (the sender restored or reinstalled) and `OLD_EPOCH`. A gap shows
+only when a later message arrives; nothing is recovered. **When restoring a
+data directory from a backup, delete `sequences.json`**, so the device starts a
+new series instead of reusing numbers. Applications that keep state elsewhere
+pass their own `SequenceStore` (`sequence_store=`); `observe()` is a pure
+function for that. Specification: `docs/message-envelope.md`.
 
 ## Signing key (Ed25519)
 

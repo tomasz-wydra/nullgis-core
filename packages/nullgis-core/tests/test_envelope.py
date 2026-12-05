@@ -6,6 +6,8 @@ import threading
 import pytest
 from nacl.public import Box, PrivateKey
 
+from nullgis_core.sequence import SequenceNumber
+
 from nullgis_core import (
     DecryptedMessage,
     MessageType,
@@ -27,6 +29,16 @@ from nullgis_core import (
 DAY = 24 * 60 * 60
 NOW = 1_800_000_000.0            # fixed "now" for deterministic tests
 NOW_MS = int(NOW * 1000)
+
+
+SEQ = SequenceNumber(b"" * 8, 1)
+
+
+def _seal(*args, **kw):
+    """``envelope.seal`` with a sequence number for message types (v4)."""
+    if kw.get("type", MessageType.TEXT) != MessageType.FILE_PACKAGE:
+        kw.setdefault("sequence", SEQ)
+    return envelope.seal(*args, **kw)
 
 
 class FakeClock:
@@ -86,9 +98,11 @@ _SENDER = b"\xAA" * 32      # placeholder, replaced by _forge with the real send
 
 
 def _inner(content_type=1, body=b"x", header=None, ts=None, sender=_SENDER):
-    """Hand-built v3 inner plaintext for forging test envelopes."""
+    """Hand-built v4 inner plaintext for forging test envelopes."""
     return ((header or envelope.HEADER) + bytes([content_type]) + sender
-            + b"\x00" * 16 + (NOW_MS if ts is None else ts).to_bytes(8, "big") + body)
+            + b"\x00" * 16 + (NOW_MS if ts is None else ts).to_bytes(8, "big")
+            + (bytes(16) if content_type == 3 else SEQ.epoch + SEQ.number.to_bytes(8, "big"))
+            + body)
 
 
 def _forge(pair, inner, outer=None):
@@ -106,36 +120,36 @@ def _forge(pair, inner, outer=None):
 class TestWireFormat:
 
     def test_header_is_magic_and_version(self, keys):
-        sealed = envelope.seal(*keys[0], "hi", clock=FakeClock())
+        sealed = _seal(*keys[0], "hi", clock=FakeClock())
         raw = _raw(sealed.ciphertext)
         assert raw[:4] == b"NGM1"
-        assert raw[4] == 3
+        assert raw[4] == 4
 
     def test_roundtrip_carries_id_and_timestamp(self, keys):
         mid = bytes(range(16))
-        sealed = envelope.seal(*keys[0], "Zażółć gęślą jaźń 🔐",
+        sealed = _seal(*keys[0], "Zażółć gęślą jaźń 🔐",
                                message_id=mid, timestamp_ms=1234567)
         opened = envelope.open_envelope(*keys[1], sealed.ciphertext)
         assert opened == DecryptedMessage("Zażółć gęślą jaźń 🔐", mid.hex(), 1234567,
-                                          MessageType.TEXT)
+                                          MessageType.TEXT, SEQ)
         assert sealed.message_id == mid.hex()
         assert sealed.timestamp_ms == 1234567
 
     def test_empty_body_roundtrips(self, keys):
-        sealed = envelope.seal(*keys[0], "", clock=FakeClock())
+        sealed = _seal(*keys[0], "", clock=FakeClock())
         assert envelope.open_envelope(*keys[1], sealed.ciphertext).text == ""
 
     def test_message_ids_are_random(self, keys):
-        ids = {envelope.seal(*keys[0], "x").message_id for _ in range(50)}
+        ids = {_seal(*keys[0], "x").message_id for _ in range(50)}
         assert len(ids) == 50
 
     def test_timestamp_comes_from_clock_in_ms(self, keys):
-        sealed = envelope.seal(*keys[0], "x", clock=FakeClock(NOW + 0.1234))
+        sealed = _seal(*keys[0], "x", clock=FakeClock(NOW + 0.1234))
         assert sealed.timestamp_ms == int((NOW + 0.1234) * 1000)
 
     def test_id_and_timestamp_are_not_visible_on_the_wire(self, keys):
         mid = b"\xAB" * 16
-        sealed = envelope.seal(*keys[0], "x", message_id=mid, timestamp_ms=NOW_MS)
+        sealed = _seal(*keys[0], "x", message_id=mid, timestamp_ms=NOW_MS)
         raw = _raw(sealed.ciphertext)
         assert mid not in raw
         assert NOW_MS.to_bytes(8, "big") not in raw
@@ -147,15 +161,15 @@ class TestWireFormat:
     @pytest.mark.parametrize("bad", [b"", b"\x00" * 15, b"\x00" * 17])
     def test_seal_rejects_bad_message_id(self, keys, bad):
         with pytest.raises(ValueError):
-            envelope.seal(*keys[0], "x", message_id=bad)
+            _seal(*keys[0], "x", message_id=bad)
 
     @pytest.mark.parametrize("bad", [-1, envelope.MAX_TIMESTAMP_MS + 1])
     def test_seal_rejects_out_of_range_timestamp(self, keys, bad):
         with pytest.raises(ValueError):
-            envelope.seal(*keys[0], "x", timestamp_ms=bad)
+            _seal(*keys[0], "x", timestamp_ms=bad)
 
     def test_whitespace_and_line_wrapping_are_tolerated(self, keys):
-        ct = envelope.seal(*keys[0], "mail " * 50).ciphertext
+        ct = _seal(*keys[0], "mail " * 50).ciphertext
         wrapped = "  " + "\r\n".join(ct[i:i + 64] for i in range(0, len(ct), 64)) + "\n"
         assert envelope.open_envelope(*keys[1], wrapped).text == "mail " * 50
 
@@ -174,8 +188,8 @@ class TestRejectedInputs:
             envelope.open_envelope(*keys[1], legacy)
 
     def test_newer_version_is_reported_as_unsupported(self, keys):
-        raw = bytearray(_raw(envelope.seal(*keys[0], "x").ciphertext))
-        raw[4] = 4
+        raw = bytearray(_raw(_seal(*keys[0], "x").ciphertext))
+        raw[4] = 5
         with pytest.raises(UnsupportedMessageFormat, match="Zaktualizuj"):
             envelope.open_envelope(*keys[1], _b64(bytes(raw)))
 
@@ -198,7 +212,7 @@ class TestRejectedInputs:
 
     @pytest.mark.parametrize("length", [4, 5, 5 + 24, 5 + 24 + 15])
     def test_truncated_envelope_is_format_error(self, keys, length):
-        raw = _raw(envelope.seal(*keys[0], "x").ciphertext)[:length]
+        raw = _raw(_seal(*keys[0], "x").ciphertext)[:length]
         with pytest.raises(InvalidCiphertextFormat):
             envelope.open_envelope(*keys[1], _b64(raw))
 
@@ -211,20 +225,20 @@ class TestRejectedInputs:
             envelope.open_envelope(*keys[1], " \n ")
 
     def test_tampered_body_fails_poly1305(self, keys):
-        raw = bytearray(_raw(envelope.seal(*keys[0], "x").ciphertext))
+        raw = bytearray(_raw(_seal(*keys[0], "x").ciphertext))
         raw[-1] ^= 0x01
         with pytest.raises(DecryptionError):
             envelope.open_envelope(*keys[1], _b64(bytes(raw)))
 
     def test_wrong_sender(self, keys):
-        ct = envelope.seal(PrivateKey.generate(), PrivateKey.generate().public_key,
+        ct = _seal(PrivateKey.generate(), PrivateKey.generate().public_key,
                            "x").ciphertext
         with pytest.raises(DecryptionError):
             envelope.open_envelope(*keys[1], ct)
 
     def test_inner_header_must_match_outer(self, keys):
         """A payload sealed under another version cannot be relabelled."""
-        inner = _inner(header=b"NGM1\x04")
+        inner = _inner(header=b"NGM1\x03")
         with pytest.raises(DecryptionError, match="Nagłówek"):
             envelope.open_envelope(*keys[1], _forge(keys[0], inner))
 
@@ -265,7 +279,7 @@ class TestRejectedInputs:
         """Box(a, B) == Box(b, A): Alice can decrypt her own envelope to Bob.
         It must not open as a message *from* Bob (audit 0.9.1, finding 1)."""
         alice_sk, bob_pk = keys[0]
-        sealed = envelope.seal(alice_sk, bob_pk, "teren czysty")
+        sealed = _seal(alice_sk, bob_pk, "teren czysty")
         with pytest.raises(DecryptionError, match="nie pochodzi od tego kontaktu"):
             envelope.open_envelope(alice_sk, bob_pk, sealed.ciphertext)
 
@@ -278,12 +292,12 @@ class TestRejectedInputs:
             envelope.open_envelope(*keys[1], forged)
 
     def test_sender_key_is_inside_the_ciphertext(self, keys):
-        sealed = envelope.seal(*keys[0], "x")
+        sealed = _seal(*keys[0], "x")
         assert bytes(keys[0][0].public_key) not in _raw(sealed.ciphertext)
 
     def test_message_to_self_opens(self):
         me = PrivateKey.generate()
-        sealed = envelope.seal(me, me.public_key, "notatka")
+        sealed = _seal(me, me.public_key, "notatka")
         assert envelope.open_envelope(me, me.public_key, sealed.ciphertext).text == "notatka"
 
     @pytest.mark.parametrize("bad", [
@@ -294,13 +308,13 @@ class TestRejectedInputs:
     def test_keys_must_be_nacl_objects(self, keys, bad):
         sk, pk = bad(*keys[0])
         with pytest.raises(TypeError):
-            envelope.seal(sk, pk, "x")
+            _seal(sk, pk, "x")
         with pytest.raises(TypeError):
             envelope.open_envelope(sk, pk, "SEJNMQM=")
 
     def test_no_nacl_exception_leaks(self, keys):
         from nacl.exceptions import CryptoError
-        raw = bytearray(_raw(envelope.seal(*keys[0], "x").ciphertext))
+        raw = bytearray(_raw(_seal(*keys[0], "x").ciphertext))
         raw[10] ^= 0xFF
         try:
             envelope.open_envelope(*keys[1], _b64(bytes(raw)))
@@ -318,30 +332,30 @@ class TestContentTypes:
 
     @pytest.mark.parametrize("t", list(MessageType) + [128, 200, 255])
     def test_type_roundtrips(self, keys, t):
-        sealed = envelope.seal(*keys[0], "body", type=t)
+        sealed = _seal(*keys[0], "body", type=t)
         opened = envelope.open_envelope(*keys[1], sealed.ciphertext)
         assert opened.type == t == sealed.type
         assert opened.text == "body"
 
     def test_core_types_come_back_as_enum(self, keys):
         opened = envelope.open_envelope(
-            *keys[1], envelope.seal(*keys[0], "x", type=2).ciphertext)
+            *keys[1], _seal(*keys[0], "x", type=2).ciphertext)
         assert opened.type is MessageType.FILE_DESCRIPTOR
 
     def test_default_type_is_text(self, keys):
-        assert envelope.seal(*keys[0], "x").type is MessageType.TEXT
+        assert _seal(*keys[0], "x").type is MessageType.TEXT
 
     def test_type_is_inside_the_ciphertext(self, keys):
-        a = _raw(envelope.seal(*keys[0], "x", type=1, message_id=b"\0" * 16,
+        a = _raw(_seal(*keys[0], "x", type=1, message_id=b"\0" * 16,
                                timestamp_ms=0).ciphertext)
-        b = _raw(envelope.seal(*keys[0], "x", type=3, message_id=b"\0" * 16,
+        b = _raw(_seal(*keys[0], "x", type=3, message_id=b"\0" * 16,
                                timestamp_ms=0).ciphertext)
         assert a[:5] == b[:5] and len(a) == len(b)
 
     @pytest.mark.parametrize("bad", [0, 9, 127, 256, -1, True, "1", 1.0])
     def test_seal_rejects_undefined_types(self, keys, bad):
         with pytest.raises(UnsupportedMessageType):
-            envelope.seal(*keys[0], "x", type=bad)
+            _seal(*keys[0], "x", type=bad)
 
     @pytest.mark.parametrize("bad", [0, 9, 127])
     def test_unknown_type_on_the_wire_is_unsupported(self, keys, bad):
@@ -353,15 +367,15 @@ class TestContentTypes:
         assert issubclass(UnexpectedMessageType, DecryptionError)
 
     def test_allowed_types(self, keys):
-        ct = envelope.seal(*keys[0], "x", type=MessageType.FILE_PACKAGE).ciphertext
+        ct = _seal(*keys[0], "x", type=MessageType.FILE_PACKAGE).ciphertext
         envelope.open_envelope(*keys[1], ct, allowed_types=(MessageType.FILE_PACKAGE,))
         with pytest.raises(UnexpectedMessageType):
             envelope.open_envelope(*keys[1], ct, allowed_types=(MessageType.TEXT,))
 
     def test_overhead_constant(self, keys):
         for n in (0, 1, 999):
-            assert len(_raw(envelope.seal(*keys[0], "a" * n).ciphertext)) - n \
-                == envelope.OVERHEAD == 107
+            assert len(_raw(_seal(*keys[0], "a" * n).ciphertext)) - n \
+                == envelope.OVERHEAD == 123
 
 
 # ─────────────────────────────────────────────────────────────────
