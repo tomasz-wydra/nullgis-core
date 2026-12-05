@@ -3,9 +3,9 @@
 
 A NULLGIS relay is a store-and-forward mailbox server that never sees
 plaintext. Mailboxes are identified by ``pubkey_hash`` (SHA-256 of the
-recipient's base64 public key). Sending needs no credentials; reading and
-acknowledging a mailbox needs a session bound to it, obtained by proving
-possession of the mailbox's X25519 private key without ever sending it:
+recipient's base64 public key). Reading and acknowledging a mailbox needs a
+session bound to it, obtained by proving possession of the mailbox's X25519
+private key without ever sending it:
 
 1. ``POST /auth/challenge {public_key}``: the relay encrypts a challenge
    document to our public key with a NaCl sealed box.
@@ -16,7 +16,11 @@ possession of the mailbox's X25519 private key without ever sending it:
    only**, never written to disk or logs.
 
 :class:`AuthenticatedRelayTransport` uses such a session to long-poll and
-acknowledge (``DELETE``) the mailbox. Delivery is *durable before ACK*: each
+acknowledge (``DELETE``) the mailbox, and since 0.14.0 also to send: the relay
+then takes the sender from the session instead of trusting the ``from`` claim.
+A relay in ``members`` access mode accepts sessions and messages only from
+members of an organisation it serves (``docs/relay-auth.md`` section 10).
+Plain :func:`send_message` without a session still works on ``open`` relays. Delivery is *durable before ACK*: each
 message is handed to ``on_delivery`` synchronously and acknowledged only after
 the handler reports that it was stored.
 
@@ -204,7 +208,7 @@ def _strict_b64(value: object, max_len: int) -> bytes:
 
 
 # ─────────────────────────────────────────────────────────────────
-# Sending (no credentials)
+# Sending
 # ─────────────────────────────────────────────────────────────────
 
 def send_message(
@@ -216,15 +220,22 @@ def send_message(
     allow_insecure_http: bool = False,
     client_factory: ClientFactory | None = None,
     timeout: float = SEND_TIMEOUT,
+    session: RelaySession | None = None,
 ) -> dict:
     """Store an encrypted ``payload`` in the recipient's mailbox.
 
-    ``POST /messages {"to": hash, "payload": ..., "from": hash?}``. No session
-    is needed: the payload is end-to-end encrypted and only the mailbox owner
-    can read it back. ``sender_pubkey_b64`` adds the sender's mailbox hash as
-    ``from`` (metadata visible to the relay), which receivers use to look up
-    the sender. The same HTTPS rule as for sessions applies
-    (:func:`check_transport_security`), because the mailbox ids are metadata.
+    ``POST /messages {"to": hash, "payload": ..., "from": hash?}``. The payload
+    is end-to-end encrypted and only the mailbox owner can read it back.
+    ``sender_pubkey_b64`` adds the sender's mailbox hash as ``from`` (metadata
+    visible to the relay), which receivers use to look up the sender. The same
+    HTTPS rule as for sessions applies (:func:`check_transport_security`),
+    because the mailbox ids are metadata.
+
+    With ``session`` (since 0.14.0) the request carries that session's token
+    and ``from`` is the session's own mailbox; the relay records the sender
+    from the session. ``relay_url`` must be the session's relay and
+    ``sender_pubkey_b64``, if given, the session's key. Without a session the
+    message is anonymous to the relay; a relay in ``members`` mode refuses it.
 
     :returns: the relay's JSON answer, ``{"ok": true, "id": "..."}``.
     :raises ValueError: empty payload, or a recipient key that is empty or
@@ -233,6 +244,10 @@ def send_message(
     :raises RelayInsecureTransportError: plain HTTP to a remote host without
         ``allow_insecure_http``; nothing is sent.
     :raises RelayRateLimited: HTTP 429.
+    :raises RelayPermissionError: the relay accepts this message only from a
+        member (403, or 401 without a session: ``members`` mode).
+    :raises RelayAuthError: with ``session``: the session could not be
+        established or the relay rejected a fresh one.
     :raises RelayUnavailable: network error, timeout, redirect, other non-2xx
         status or an answer without ``"ok": true``.
     """
@@ -241,19 +256,29 @@ def send_message(
     if not payload:
         raise ValueError("payload must not be empty")
     body = {"to": pubkey_to_hash(recipient_pubkey_b64), "payload": payload}
-    if sender_pubkey_b64:
-        body["from"] = pubkey_to_hash(sender_pubkey_b64)
     base = (relay_url or "").strip().rstrip("/")
-    check_transport_security(base, allow_insecure_http)
-    url = f"{base}/messages"
-    factory = client_factory or httpx.Client
-    try:
-        with factory(timeout=timeout, follow_redirects=False) as client:
-            resp = client.post(url, json=body)
-    except httpx.HTTPError as exc:
-        raise RelayUnavailable(type(exc).__name__) from None
-    if resp.status_code == 429:
-        raise RelayRateLimited(_retry_after(resp))
+    if session is not None:
+        if canonical_audience(base) != session._audience:
+            raise ValueError("relay_url is not the session's relay")
+        if sender_pubkey_b64 and sender_pubkey_b64 != session.public_key_b64:
+            raise ValueError("sender_pubkey_b64 is not the session's key")
+        body["from"] = session.recipient_hash
+        resp, _ = session.request("POST", "/messages", timeout=timeout, json=body)
+    else:
+        if sender_pubkey_b64:
+            body["from"] = pubkey_to_hash(sender_pubkey_b64)
+        check_transport_security(base, allow_insecure_http)
+        url = f"{base}/messages"
+        factory = client_factory or httpx.Client
+        try:
+            with factory(timeout=timeout, follow_redirects=False) as client:
+                resp = client.post(url, json=body)
+        except httpx.HTTPError as exc:
+            raise RelayUnavailable(type(exc).__name__) from None
+        if resp.status_code == 429:
+            raise RelayRateLimited(_retry_after(resp))
+        if resp.status_code in (401, 403):
+            raise RelayPermissionError("relay accepts messages only from members")
     if not 200 <= resp.status_code < 300:
         raise RelayUnavailable(f"HTTP {resp.status_code}")
     try:
@@ -389,6 +414,9 @@ class RelaySession:
         self.login_count += 1
         resp = self._raw("POST", "/auth/challenge", timeout=AUTH_TIMEOUT,
                          json={"public_key": self.public_key_b64})
+        if resp.status_code == 403:
+            # members mode: this key has no active certificate here (section 10)
+            raise RelayPermissionError("relay accepts only members of an organisation")
         if resp.status_code != 200:
             raise RelayAuthError(f"challenge refused (HTTP {resp.status_code})")
         try:
@@ -406,6 +434,8 @@ class RelaySession:
 
         resp = self._raw("POST", "/auth/verify", timeout=AUTH_TIMEOUT,
                          json={"challenge_id": challenge_id, "response": secret_b64})
+        if resp.status_code == 403:
+            raise RelayPermissionError("relay accepts only members of an organisation")
         if resp.status_code != 200:
             raise RelayAuthError(f"challenge verification failed (HTTP {resp.status_code})")
         try:
@@ -514,7 +544,7 @@ class RelaySession:
 # ─────────────────────────────────────────────────────────────────
 
 class AuthenticatedRelayTransport:
-    """Send to any mailbox; long-poll and acknowledge our own.
+    """Send to any mailbox with our session; long-poll and acknowledge our own.
 
     Receiving is *durable before ACK*:
 
@@ -572,7 +602,33 @@ class AuthenticatedRelayTransport:
     # ── sending ──────────────────────────────────────────────────
     def send(self, recipient_pubkey_b64: str, payload: str,
              sender_pubkey_b64: str = "") -> dict:
-        """Send ``payload`` to a mailbox on this relay (see :func:`send_message`)."""
+        """Send ``payload`` to a mailbox on this relay (see :func:`send_message`).
+
+        Since 0.14.0 the message goes with this transport's session, so the
+        relay knows the sender (and a ``members`` relay accepts it). Two cases
+        fall back to an anonymous send, as before 0.14.0: the transport was
+        already stopped (its session is closed for good), and a login that
+        fails for a protocol reason (:class:`RelayAuthError`, for example a
+        relay whose configured address differs from ours). A relay that
+        requires sessions then answers with :class:`RelayPermissionError`.
+
+        :raises ValueError: ``sender_pubkey_b64`` is not this transport's key.
+        """
+        if sender_pubkey_b64 and sender_pubkey_b64 != self._my_pubkey_b64:
+            raise ValueError("sender_pubkey_b64 is not this transport's key")
+        if not self.session.closed:
+            try:
+                return send_message(
+                    self.relay_url, recipient_pubkey_b64, payload,
+                    session=self.session, timeout=SEND_TIMEOUT,
+                )
+            except RelayRequestStopped:
+                if not self.session.closed:
+                    raise
+            except RelayPermissionError:
+                raise  # members mode: an anonymous send would be refused too
+            except RelayAuthError as exc:
+                logger.warning("[Relay] sending without a session: %s", exc)
         return send_message(
             self.relay_url, recipient_pubkey_b64, payload,
             sender_pubkey_b64=sender_pubkey_b64,

@@ -62,6 +62,8 @@ class FakeRelay:
         self.inbox: list[dict] = []           # served by GET until DELETEd
         self.sent: list[dict] = []            # bodies of POST /messages
         self.send_status = 200
+        self.members_only = False             # POST /messages needs a session
+        self.send_auth_status: list[int] = [] # scripted statuses for authorised sends
         self.requests: list[httpx.Request] = []
         self.logins = 0
         self.issued: list[str] = []
@@ -120,6 +122,13 @@ class FakeRelay:
             self.logouts.append(request.headers.get("Authorization", ""))
             return httpx.Response(204)
         if path == "/messages" and request.method == "POST":
+            has_auth = "Authorization" in request.headers
+            if has_auth and not self._authorized(request):
+                return httpx.Response(401, json={})
+            if has_auth and self.send_auth_status:
+                return httpx.Response(self.send_auth_status.pop(0), json={})
+            if self.members_only and not has_auth:
+                return httpx.Response(401, json={})
             self.sent.append(json.loads(request.content))
             if self.send_status != 200:
                 headers = {"Retry-After": self.retry_after} if self.retry_after else {}
@@ -236,11 +245,87 @@ class TestSend:
         send_message(RELAY, _pk(key), "x", client_factory=fake.factory)
         assert "from" not in fake.sent[0]
 
-    def test_needs_no_session(self, key):
+    def test_send_message_needs_no_session(self, key):
         fake = FakeRelay(_pk(key))
-        _transport(key, fake).send(_pk(key), "x")
+        send_message(RELAY, _pk(key), "x", client_factory=fake.factory)
         assert fake.logins == 0
         assert "Authorization" not in fake.paths("/messages")[0].headers
+
+    def test_transport_sends_with_its_session(self, key):
+        fake = FakeRelay(_pk(key))
+        other = _pk(PrivateKey.generate())
+        t = _transport(key, fake)
+        t.send(other, "a")
+        t.send(other, "b", sender_pubkey_b64=_pk(key))
+        assert fake.logins == 1  # one session for both
+        posts = fake.paths("/messages", "POST")
+        assert all(p.headers["Authorization"] == "Bearer " + fake.issued[0] for p in posts)
+        assert [m["from"] for m in fake.sent] == [pubkey_to_hash(_pk(key))] * 2
+        assert [m["payload"] for m in fake.sent] == ["a", "b"]
+
+    def test_transport_refuses_a_foreign_sender_key(self, key):
+        fake = FakeRelay(_pk(key))
+        with pytest.raises(ValueError):
+            _transport(key, fake).send(_pk(key), "x", sender_pubkey_b64=_pk(PrivateKey.generate()))
+        assert fake.requests == []
+
+    def test_send_message_with_session_checks_relay_and_sender(self, key):
+        fake = FakeRelay(_pk(key))
+        session = _session(key, fake)
+        with pytest.raises(ValueError):
+            send_message("https://other.example.com", _pk(key), "x", session=session)
+        with pytest.raises(ValueError):
+            send_message(RELAY, _pk(key), "x", session=session,
+                         sender_pubkey_b64=_pk(PrivateKey.generate()))
+        assert fake.requests == []
+        send_message(RELAY + "/", _pk(key), "x", session=session)
+        assert fake.sent[0]["from"] == pubkey_to_hash(_pk(key))
+
+    def test_expired_session_on_send_is_renewed_once(self, key):
+        fake = FakeRelay(_pk(key))
+        t = _transport(key, fake)
+        t.send(_pk(key), "a")
+        fake.issued.clear()  # relay forgot the session
+        t.send(_pk(key), "b")
+        assert fake.logins == 2 and [m["payload"] for m in fake.sent] == ["a", "b"]
+
+    def test_members_relay_refuses_anonymous_send(self, key):
+        fake = FakeRelay(_pk(key))
+        fake.members_only = True
+        with pytest.raises(RelayPermissionError):
+            send_message(RELAY, _pk(key), "x", client_factory=fake.factory)
+        _transport(key, fake).send(_pk(key), "x")  # with a session it goes through
+        assert len(fake.sent) == 1
+
+    def test_non_member_login_is_a_permission_error_without_fallback(self, key):
+        fake = FakeRelay(_pk(key))
+        fake.challenge_status = 403
+        with pytest.raises(RelayPermissionError):
+            _transport(key, fake).send(_pk(key), "x")
+        assert fake.paths("/messages") == []
+
+    def test_send_forbidden_for_the_session(self, key):
+        fake = FakeRelay(_pk(key))
+        fake.send_auth_status = [403]
+        with pytest.raises(RelayPermissionError):
+            _transport(key, fake).send(_pk(key), "x")
+        assert fake.sent == []
+
+    def test_login_failure_falls_back_to_anonymous_send(self, key):
+        # The relay's configured address differs from ours: the challenge is
+        # rejected locally, the message still goes (as before 0.14.0).
+        fake = FakeRelay(_pk(key), audience="https://relay.other.example")
+        _transport(key, fake).send(_pk(key), "x", sender_pubkey_b64=_pk(key))
+        post = fake.paths("/messages", "POST")[0]
+        assert "Authorization" not in post.headers
+        assert fake.sent[0]["from"] == pubkey_to_hash(_pk(key))
+
+    def test_stopped_transport_still_sends_anonymously(self, key):
+        fake = FakeRelay(_pk(key))
+        t = _transport(key, fake)
+        t.stop_polling()
+        t.send(_pk(key), "x")
+        assert fake.logins == 0 and len(fake.sent) == 1
 
     @pytest.mark.parametrize("recipient,payload", [("", "x"), ("k", "")])
     def test_rejects_empty(self, recipient, payload):
