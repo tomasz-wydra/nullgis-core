@@ -4,7 +4,7 @@ This document specifies, from the client's point of view, how a NULLGIS client t
 
 Server internals (storage, rate-limit values, deployment, proxies) are out of scope. The reference relay is not part of this repository.
 
-Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later (the organisation directory, section 9, since 0.12.0). This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
+Status: protocol version 1, as implemented in `nullgis-core` 0.8.0 and later (the organisation directory, section 9, since 0.12.0; sending with a session and access modes, section 10, since 0.14.0). This is a project specification, not an audited standard. All primitives come from libsodium (NaCl).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -21,7 +21,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 - Message *content* is protected by end-to-end encryption (see the message envelope in `nullgis_core.envelope`), not by this protocol. The relay still sees metadata: sender and recipient mailbox ids, sizes and timing. A malicious relay operator can still read, delete or withhold the encrypted blobs.
 - The session token is a bearer credential. Whoever obtains it has the mailbox's rights until the session expires or is revoked. TLS terminators in front of the relay see tokens and metadata in clear.
 - Challenge-response is not multi-factor authentication. It does not protect against a compromised device.
-- The `from` field of `POST /messages` is a sender **claim**, not authenticated by the relay. Receivers authenticate the sender cryptographically when decrypting the envelope: since envelope v3 (`nullgis-core` 0.10.0) the authenticated sender public key inside it must equal the expected contact's key. A `Box` alone does not prove the direction (both parties share one key), so clients MUST check that field; an envelope v2 opened by a 0.9.x client could be the receiver's own message reflected back.
+- The `from` field of `POST /messages` sent **without** a session is a sender **claim**, not authenticated by the relay. Sent with a session (section 6.1, since 0.14.0), the relay takes the sender from the session; it is still the relay's statement, not proof for the receiver. Receivers authenticate the sender cryptographically when decrypting the envelope: since envelope v3 (`nullgis-core` 0.10.0) the authenticated sender public key inside it must equal the expected contact's key. A `Box` alone does not prove the direction (both parties share one key), so clients MUST check that field; an envelope v2 opened by a 0.9.x client could be the receiver's own message reflected back.
 
 ---
 
@@ -152,15 +152,17 @@ A client MUST NOT offer a general "decrypt any sealed box" operation. The challe
 
 ## 6. Messages
 
-### 6.1 Send: `POST /messages` (no authentication)
+### 6.1 Send: `POST /messages` (session optional, required in `members` mode)
 
 ```json
 {"to": "<recipient mailbox id>", "payload": "<encrypted message envelope>", "from": "<sender mailbox id>"}
 ```
 
 - `to` and `payload` are required. `from` is optional; it lets the receiver find the sender among its contacts before decrypting.
+- Since 0.14.0 a client that holds the sender mailbox's private key SHOULD send with `Authorization: Bearer <access_token>` of that mailbox's session on this relay (5.4: renew once on 401). The relay then records the session's mailbox as the sender. `from`, if present, MUST equal the session's mailbox id; a relay rejects a mismatch with **400**. Relays older than this version ignore the header.
+- A client that cannot establish a session for a protocol reason (5.3) MAY send without one, as before 0.14.0. A **403** from `/auth/challenge` or `/auth/verify` means the relay accepts only members (section 10); sending without a session will not help.
 - Success: **202** `{"ok": true, "id": "<relay message id>"}`. Clients MUST treat any other answer, or an answer without `"ok": true`, as not delivered.
-- Errors: 400 (malformed body or ids), 413 (payload or body too large for this relay), 429 (rate limit or recipient queue full; honour `Retry-After` when present).
+- Errors: 400 (malformed body or ids, `from` not the session's mailbox), 401 (invalid session; in `members` mode also: no session), 403 (`members` mode: the sender or the recipient is not an active member of an organisation they share), 413 (payload or body too large for this relay), 429 (rate limit or recipient queue full; honour `Retry-After` when present).
 
 ### 6.2 Poll: `GET /messages/<recipient_hash>` (authenticated)
 
@@ -206,7 +208,7 @@ A failed acknowledgement is not fatal: the message is already stored, and on red
 | poll answered at once with nothing stored (no messages, or none could be stored yet) | wait at least 1 s before the next poll. A relay answers immediately instead of holding the poll when too many clients wait on one mailbox, so polling again at once would spin. |
 | 429 | wait `Retry-After` seconds if present (capped at 3600), but never less than the normal backoff; a value that is not a finite number is ignored |
 | 401 on an authenticated request | renew the session once (5.4) |
-| 403 | stop retrying quickly; wait long (reference: 300 s) and tell the user |
+| 403 | stop retrying quickly; wait long (reference: 300 s) and tell the user. On `/auth/challenge` or `/auth/verify`: the key is not a member of an organisation served by a `members` relay (section 10) |
 | 3xx | error; never follow |
 | insecure URL (section 4) | send nothing; wait long and tell the user |
 
@@ -254,3 +256,19 @@ Only members receive the directory, so knowing `<org_id>` does not reveal who be
 | **404** | unknown organisation, or nothing stored yet |
 
 The relay is not trusted with the content: clients MUST verify what they receive against the organisation key pinned from the invitation (org-certificates.md, 5.1 and 5.2) and keep using their last accepted directory if verification fails. A member that has just been approved can fetch as soon as the administrator has published the directory with its certificate.
+
+---
+
+## 10. Access modes (since `nullgis-core` 0.14.0)
+
+A relay runs in one of two access modes, chosen by its operator. Clients cannot query the mode; they recognise `members` by its answers.
+
+| | `open` (default) | `members` |
+|---|---|---|
+| `/auth/challenge`, `/auth/verify` | any key | only a key that is the `box_key` of an active certificate (valid, or expired within the 30-day grace period) in the directory of an organisation the relay serves; otherwise **403** |
+| `POST /messages` | session optional | session required (**401** without one); sender and recipient must be active members of a common organisation (**403** otherwise) |
+| poll, acknowledge, directory | as in sections 6 and 9 | as in sections 6 and 9 |
+
+When a newly published directory (9.1) no longer contains a certificate, the relay SHOULD end that key's sessions and delete the messages waiting in its mailbox, in both modes: the administrator's intent is clear, and the receivers would reject the key anyway. In `members` mode the key can then no longer log in. A client whose session ends this way receives **401**, renews (5.4) and gets **403**.
+
+The relay remains untrusted (section 1): a relay that ignores the mode or a revocation can still store and deliver messages. Clients MUST keep checking certificates and revocations against the directory themselves (org-certificates.md).

@@ -27,7 +27,7 @@ print(mgr.export_public_key())
 mgr.add_contact("Alice", alice_public_key_b64)
 ciphertext = mgr.encrypt("Alice", "Hello, Alice!")
 
-# Send via relay (no session needed to send)
+# Send via relay (with this mailbox's session since 0.14.0)
 relay = AuthenticatedRelayTransport(
     "https://relay.example.com", mgr.export_public_key(), mgr.private_key)
 relay.send(alice_public_key_b64, ciphertext, sender_pubkey_b64=mgr.export_public_key())
@@ -64,7 +64,10 @@ relay.stop_polling()       # non-blocking; cancels a parked long poll, revokes t
   followed.
 - A 401 renews the session once, 403 backs off for a long time, 429 honours
   `Retry-After`, and network errors back off exponentially with jitter.
-- `send_message()` sends without a transport object.
+- `send_message()` sends without a transport object: anonymously, or with
+  `session=` a `RelaySession` of the sender's mailbox. Since 0.14.0
+  `AuthenticatedRelayTransport.send()` uses its session, so the relay knows
+  the sender and a relay in `members` mode accepts the message.
 
 The unauthenticated `RelayTransport` was removed in 0.8.0. Relays require a
 mailbox session for reading and acknowledging.
@@ -310,7 +313,7 @@ All exceptions derive from `NullgisError`:
 | `InvalidQrPayload` | scanned text is not a NULLGIS QR code, or a field is malformed |
 | `UnsupportedQrPayload` | a NULLGIS QR code of a newer version or an unsupported type |
 | `SignatureError` | a signing key or signature is malformed, or a signature does not verify |
-| `RelayAuthError` | mailbox authentication failed (bad challenge, redirect, rejected session); subclasses `RelayPermissionError` (403) and `RelayInsecureTransportError` (HTTP to a remote host) |
+| `RelayAuthError` | mailbox authentication failed (bad challenge, redirect, rejected session); subclasses `RelayPermissionError` (403; also a `members` relay refusing a non-member) and `RelayInsecureTransportError` (HTTP to a remote host) |
 | `RelayRateLimited` | the relay answered 429 (`retry_after` in seconds or `None`) |
 | `RelayUnavailable` | network error, timeout, 5xx or a send the relay did not accept |
 | `LocalDeliveryError` | the delivery handler failed; the message was not acknowledged |
