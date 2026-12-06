@@ -127,7 +127,7 @@ CERT_GRACE_PERIOD = 30 * 24 * 60 * 60
 _REQUEST_MAGIC = b"NGR1"
 _REQUEST_VERSION = 1
 _BOX_PROOF_LABEL = b"nullgis:org-enroll:box-proof:v1:"
-_CONFIRMATION_LABEL = b"nullgis:org-enroll:confirmation-code:v1"
+_CONFIRMATION_LABEL = b"nullgis:org-enroll:confirmation-code:v2"
 
 _KIND_JOIN = "join"
 _KIND_RENEW = "renew"
@@ -1081,6 +1081,9 @@ class EnrolmentRequest:
     created_at: int
     token: bytes | None = None
     serial: bytes | None = None
+    #: The code both sides show for a join request (``None`` for renewal),
+    #: computed with the administrator's key when the request is opened.
+    confirmation_code: str | None = None
 
     @property
     def is_join(self) -> bool:
@@ -1090,25 +1093,37 @@ class EnrolmentRequest:
     def box_key_b64(self) -> str:
         return base64.b64encode(self.box_key).decode("ascii")
 
-    @property
-    def confirmation_code(self) -> str | None:
-        """The code both sides show for a join request (``None`` for renewal)."""
-        if self.token is None:
-            return None
-        return confirmation_code(self.org_id, self.token, self.box_key, self.sign_key)
 
+def confirmation_code(private_key: PrivateKey, *, org_id_value: str, token: bytes,
+                      admin_key: PublicKey | bytes | str) -> str:
+    """Six-digit code, ``"482-913"``, that the new member shows for its join
+    request (the administrator gets the same code in
+    :attr:`EnrolmentRequest.confirmation_code`).
 
-def confirmation_code(org_id_value: str, token: bytes, box_key: PublicKey | bytes | str,
-                      sign_key: VerifyKey | bytes) -> str:
-    """Six-digit code, ``"482-913"``, that the new member and the
-    administrator compute independently from the request.
+    :param private_key: the new device's X25519 key (the one the request was
+        made with).
+    :param admin_key: the administrator's X25519 key from the invitation.
 
-    ``SHA-256(label || org_id (32 B) || token || box_key || sign_key)``, the
-    first 8 bytes as a big-endian integer modulo 10**6.
+    The code covers the X25519 shared key of the device and the administrator,
+    so nobody else can compute it in advance: someone who has the invitation
+    and the device's public keys cannot search for keys of their own that give
+    the same code. Format: :func:`_confirmation_code`.
     """
-    raw_org = b64url_decode(org_id_value, 32)
-    data = (_CONFIRMATION_LABEL + raw_org + bytes(token) + _box_key_bytes(box_key)
-            + bytes(sign_key))
+    sign_key = bytes(signing.derive_signing_key(private_key).verify_key)
+    box = Box(private_key, PublicKey(_box_key_bytes(admin_key)))
+    return _confirmation_code(box, b64url_decode(org_id_value, 32), bytes(token),
+                              bytes(private_key.public_key), sign_key)
+
+
+def _confirmation_code(box: Box, raw_org: bytes, token: bytes, box_key: bytes,
+                       sign_key: bytes) -> str:
+    """``SHA-256(label || org_id (32 B) || token || box_key || sign_key ||
+    shared)``, where ``shared`` is the device–administrator Box key
+    (``crypto_box_beforenm``), the first 8 bytes as a big-endian integer
+    modulo 10**6, written ``"ddd-ddd"``.
+    """
+    data = (_CONFIRMATION_LABEL + raw_org + token + box_key + sign_key
+            + box.shared_key())
     number = int.from_bytes(hashlib.sha256(data).digest()[:8], "big") % 1_000_000
     text = f"{number:06d}"
     return f"{text[:3]}-{text[3:]}"
@@ -1167,18 +1182,22 @@ def _parse_request(raw: bytes, admin_private_key: PrivateKey, *, kind: str,
         raise OrgVerificationError("Prośba dotyczy innej organizacji.")
     _verify(VerifyKey(sign_key), CONTEXT_ENROLL, body, sig, "prośby")
     try:
-        opened = Box(admin_private_key, PublicKey(box_key)).decrypt(proof)
+        box = Box(admin_private_key, PublicKey(box_key))
+        opened = box.decrypt(proof)
     except (CryptoError, ValueError, TypeError) as exc:
         raise OrgVerificationError("Prośba nie dowodzi posiadania klucza urządzenia.") from exc
     if not hmac.compare_digest(opened, _proof_plaintext(kind, raw_org, sign_key, ref)):
         raise OrgVerificationError("Prośba nie dowodzi posiadania klucza urządzenia.")
     if created_at > _now(now) + CLOCK_SKEW:
         raise OrgVerificationError("Prośba ma datę z przyszłości.")
+    is_join = kind == _KIND_JOIN
     return EnrolmentRequest(
         kind=kind, org_id=org, box_key=box_key, sign_key=sign_key, name=name,
         created_at=created_at,
-        token=ref if kind == _KIND_JOIN else None,
-        serial=ref if kind == _KIND_RENEW else None,
+        token=ref if is_join else None,
+        serial=None if is_join else ref,
+        confirmation_code=(_confirmation_code(box, raw_org, ref, box_key, sign_key)
+                           if is_join else None),
     )
 
 
