@@ -89,7 +89,7 @@ def build() -> dict:
         "invite_payload": qr_payload.invite_payload(invite),
         "invite_code": qr_payload.invite_code(invite),
         "confirmation_code": org.confirmation_code(
-            invite.org_id, TOKEN, member.public_key, bytes(member_sign)),
+            member, org_id_value=invite.org_id, token=TOKEN, admin_key=invite.admin_key),
         "directory_changed_body": org.directory_changed_body(invite.org_id, 1),
     }
 

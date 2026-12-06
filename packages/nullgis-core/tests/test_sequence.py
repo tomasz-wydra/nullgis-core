@@ -403,6 +403,59 @@ class TestManager:
         copied = clone.encrypt_message("Bob", "clone")
         assert bob.decrypt_message("Alice", copied.ciphertext).observation.kind is K.DUPLICATE
 
+    def test_failed_seal_does_not_use_a_number(self, two):
+        """Text that cannot be encoded fails before a number is taken, so the
+        next message does not leave a gap at the recipient."""
+        alice, bob = two
+        bob.decrypt_message("Alice", alice.encrypt_message("Bob", "one").ciphertext)
+        with pytest.raises(UnicodeEncodeError):
+            alice.encrypt_message("Bob", "lone surrogate " + chr(0xD800))
+        with pytest.raises(envelope.UnsupportedMessageType):
+            alice.encrypt_message("Bob", "x", type=0)
+        assert alice_next(alice, bob).observation.kind is K.IN_ORDER
+
+    @pytest.mark.parametrize("record", [True, False])
+    def test_sequence_store_failure_keeps_the_message(self, tmp_path, two, caplog, record):
+        """The message is already in the replay store when the number is
+        observed: a store error is logged, the message still comes back."""
+        alice, _ = two
+
+        class Broken(MemorySequenceStore):
+            def observe(self, sender, number):
+                raise SequenceStoreError("disk full")
+
+        bob = EncryptionManager(data_dir=str(tmp_path / "bob2"), sequence_store=Broken())
+        bob.add_contact("Alice", alice.export_public_key())
+        alice.add_contact("Bob2", bob.export_public_key())
+        m = alice.encrypt_message("Bob2", "hello")
+        if record:
+            got = bob.decrypt_message("Alice", m.ciphertext)
+            assert got.text == "hello" and got.observation is None
+        else:
+            got = bob.decrypt_message("Alice", m.ciphertext, record=False)
+            assert bob.mark_seen("Alice", got) is None
+        assert "Sequence store failed" in caplog.text
+        with pytest.raises(DecryptionError):   # recorded: a redelivery is a replay
+            bob.decrypt_message("Alice", m.ciphertext)
+
+    def test_mark_seen_prunes_the_replay_store(self, tmp_path):
+        now = [1_800_000_000.0]
+        alice = EncryptionManager(data_dir=str(tmp_path / "a"), clock=lambda: now[0])
+        replay = envelope.MemoryReplayStore()
+        bob = EncryptionManager(data_dir=str(tmp_path / "b"), replay_store=replay,
+                                clock=lambda: now[0])
+        alice.add_contact("Bob", bob.export_public_key())
+        bob.add_contact("Alice", alice.export_public_key())
+        for _ in range(5):
+            m = alice.encrypt_message("Bob", "m")
+            bob.mark_seen("Alice", bob.decrypt_message("Alice", m.ciphertext, record=False))
+            now[0] += 24 * 3600
+        assert len(replay) == 5
+        now[0] += bob.max_message_age
+        m = alice.encrypt_message("Bob", "late")
+        bob.mark_seen("Alice", bob.decrypt_message("Alice", m.ciphertext, record=False))
+        assert len(replay) == 1
+
 
 def alice_next(alice, bob):
     return bob.decrypt_message("Alice", alice.encrypt_message("Bob", "next").ciphertext)

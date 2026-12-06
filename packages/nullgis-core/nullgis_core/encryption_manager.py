@@ -45,6 +45,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass, replace
@@ -55,7 +56,7 @@ from nacl.encoding import Base64Encoder
 from nacl.public import PrivateKey, PublicKey
 
 from . import envelope, keyfile, keys, signing
-from .sequence import JsonFileSequenceStore, Observation, SequenceStore
+from .sequence import JsonFileSequenceStore, Observation, SequenceNumber, SequenceStore
 from .envelope import (
     MAX_CLOCK_SKEW,
     MAX_MESSAGE_AGE,
@@ -75,6 +76,9 @@ from .errors import (
 
 # Ile znaków hex w grupie przy formatowaniu fingerprinta dla człowieka.
 _FP_GROUP = 4
+
+
+logger = logging.getLogger(__name__)
 
 
 def _decode_pubkey(public_key_b64: str) -> bytes:
@@ -456,6 +460,11 @@ class EncryptionManager:
         next number for this contact, so re-send the returned ciphertext
         instead of encrypting the same text again."""
         recipient = self._contact_key(contact_name)
+        # Everything that can make sealing fail is checked before the number
+        # is taken: a failed call must not use up a number, or the recipient
+        # would later see a gap that is not there.
+        envelope._check_type(type)
+        plaintext.encode("utf-8")
         sequence = (None if type == MessageType.FILE_PACKAGE
                     else self.sequence_store.next_outgoing(self.contacts[contact_name].pubkey_hash))
         return envelope.seal(
@@ -510,7 +519,9 @@ class EncryptionManager:
         :param record: with ``True`` (default) the message is recorded in the
             replay store before it is returned, atomically with the replay
             check, and its sequence number is observed
-            (:attr:`DecryptedMessage.observation`). With ``False`` it is only checked; the caller must call
+            (:attr:`DecryptedMessage.observation`; ``None`` if the sequence
+            store fails, which is logged: the message is returned anyway,
+            since it is already recorded, since 0.17.0). With ``False`` it is only checked; the caller must call
             :meth:`mark_seen` once the message is safely stored, so a failure
             in between does not lose it (the relay delivers it again). The
             caller is then responsible for not processing the same message
@@ -539,23 +550,42 @@ class EncryptionManager:
             if not self.replay_store.add(sender, message.message_id,
                                          message.timestamp_ms):
                 raise self._replayed()
-            return replace(message, observation=self.sequence_store.observe(
-                sender, message.sequence))
+            return replace(message, observation=self._observe(sender, message.sequence))
         elif self.replay_store.contains(sender, message.message_id):
             raise self._replayed()
         return message
 
-    def mark_seen(self, contact_name: str, message: DecryptedMessage) -> Observation:
+    def mark_seen(self, contact_name: str, message: DecryptedMessage) -> Observation | None:
         """Record a message obtained with ``decrypt_message(record=False)``
-        and return what its sequence number says (since 0.16.0).
+        and return what its sequence number says (since 0.16.0; ``None`` if
+        the sequence store failed, see :meth:`decrypt_message`).
+
+        Old entries of the replay store are pruned here as in
+        :meth:`decrypt_message` (since 0.17.0).
 
         :raises ReplayedMessage: the message was recorded in the meantime.
         """
         sender = self.get_contact(contact_name).pubkey_hash
+        self.replay_store.prune(
+            envelope.prune_cutoff_ms(self._clock(), message.timestamp_ms, self.max_message_age)
+        )
         if not self.replay_store.add(sender, message.message_id,
                                      message.timestamp_ms):
             raise self._replayed()
-        return self.sequence_store.observe(sender, message.sequence)
+        return self._observe(sender, message.sequence)
+
+    def _observe(self, sender: str, sequence: SequenceNumber | None) -> Observation | None:
+        """Observe a sequence number of a message already in the replay store.
+
+        The message is recorded at this point, so an error here must not reach
+        the caller: the message would be lost (a redelivery is a replay). It is
+        logged and the message comes without an observation instead.
+        """
+        try:
+            return self.sequence_store.observe(sender, sequence)
+        except Exception:  # noqa: BLE001 - any store failure, see above
+            logger.exception("Sequence store failed; message accepted without observation")
+            return None
 
     @staticmethod
     def _replayed() -> ReplayedMessage:

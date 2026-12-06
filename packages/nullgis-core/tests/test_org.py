@@ -1,5 +1,6 @@
 """Tests for organisation certificates, the directory, groups and enrolment."""
 import base64
+import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -24,7 +25,7 @@ from nullgis_core import (
     qr_payload,
     signing,
 )
-from nullgis_core._codec import b64url_encode
+from nullgis_core._codec import b64url_decode, b64url_encode
 
 from .vectors import generate_org_vectors as vectors
 
@@ -585,8 +586,8 @@ class TestJoinRequest:
         assert req.sign_key == bytes(jan.sign.verify_key)
         assert req.name == "Jan Kowalski" and req.created_at == NOW
         # The new member computes the same code from what it knows.
-        mine = org.confirmation_code(inv.org_id, inv.token, jan.sk.public_key,
-                                     bytes(jan.sign.verify_key))
+        mine = org.confirmation_code(jan.sk, org_id_value=inv.org_id, token=inv.token,
+                                     admin_key=inv.admin_key)
         assert req.confirmation_code == mine
         assert len(mine) == 7 and mine[3] == "-" and mine.replace("-", "").isdigit()
 
@@ -597,6 +598,24 @@ class TestJoinRequest:
         b = org.open_join_request(admin, org.create_join_request(Device().sk, inv, "B", now=NOW),
                                   org_id_value=inv.org_id, now=NOW)
         assert a.confirmation_code != b.confirmation_code
+
+    def test_code_needs_the_device_secret(self, invite):
+        # Everything public about the request (invitation, both public keys)
+        # is not enough: the code also covers the device-administrator shared
+        # key, so an attacker cannot search for keys with the victim's code.
+        inv, admin = invite
+        jan = Device()
+        code = org.confirmation_code(jan.sk, org_id_value=inv.org_id, token=inv.token,
+                                     admin_key=inv.admin_key)
+        public_only = hashlib.sha256(
+            b"nullgis:org-enroll:confirmation-code:v2" + b64url_decode(inv.org_id, 32)
+            + inv.token + bytes(jan.sk.public_key) + bytes(jan.sign.verify_key)).digest()
+        number = int.from_bytes(public_only[:8], "big") % 1_000_000
+        assert code.replace("-", "") != f"{number:06d}"
+        # Another administrator key gives another code for the same device.
+        other = org.confirmation_code(jan.sk, org_id_value=inv.org_id, token=inv.token,
+                                      admin_key=PrivateKey.generate().public_key)
+        assert other != code
 
     def test_only_the_admin_can_open(self, invite):
         inv, _ = invite

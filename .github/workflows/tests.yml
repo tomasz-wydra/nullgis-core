@@ -5,13 +5,17 @@ on: [push, pull_request]
 jobs:
 
   core:
-    name: nullgis-core
+    name: nullgis-core (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Install
         run: pip install -e "packages/nullgis-core[dev]"
       - name: Test

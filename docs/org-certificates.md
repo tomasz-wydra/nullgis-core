@@ -249,13 +249,19 @@ The administrator MUST:
 Both sides show a six-digit code computed independently from the request:
 
 ```
-n    = first 8 bytes of SHA-256("nullgis:org-enroll:confirmation-code:v1" |
-                                org_id (32 raw bytes) | token | box_key | sign_key)
-       as an unsigned big-endian integer, modulo 1 000 000
-code = n as 6 decimal digits, zero-padded, written "ddd-ddd"
+shared = crypto_box_beforenm(admin_key, device_x25519_secret)      # device side
+       = crypto_box_beforenm(box_key, admin_x25519_secret)         # administrator side
+n      = first 8 bytes of SHA-256("nullgis:org-enroll:confirmation-code:v2" |
+                                  org_id (32 raw bytes) | token | box_key | sign_key | shared)
+         as an unsigned big-endian integer, modulo 1 000 000
+code   = n as 6 decimal digits, zero-padded, written "ddd-ddd"
 ```
 
-If someone intercepted the invitation and sent their own request, their keys differ and so does the code the administrator sees from the one the real person sees. Comparing the codes (by phone) is mandatory for the `admin` role and optional for members, at the administrator's discretion.
+`shared` is the 32-byte NaCl Box key of the device and the administrator (the same key that protects `box_proof`). Only these two can compute it.
+
+If someone intercepted the invitation and sent their own request, their keys differ and so does the code the administrator sees from the one the real person sees. Because the code covers `shared`, the attacker cannot compute the real person's code in advance, even with the invitation and the person's public keys, and so cannot search for keys of their own that give the same code. Comparing the codes (by phone) is mandatory for the `admin` role and optional for members, at the administrator's discretion.
+
+Version 1 of the code (without `shared`, label `...:v1`, nullgis-core ≤ 0.16.0) could be matched by such a search in about a minute and is not supported: both sides must use version 2.
 
 ### 8.3. Certificate delivery
 
