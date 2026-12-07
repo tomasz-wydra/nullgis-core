@@ -192,15 +192,24 @@ def _parse_canonical(text: str | bytes, max_bytes: int) -> dict:
         raise _bad()
     if len(raw) > max_bytes:
         raise _bad("Dokument organizacji jest za duży.")
+    # Every decode error must become InvalidOrgDocument: callers (a mailbox
+    # loop, for example) treat anything else as a bug and retry forever.
+    # ValueError covers UnicodeDecodeError, JSONDecodeError and the
+    # int-string length limit of Python 3.11+ (an integer literal over 4300
+    # digits); RecursionError covers deep nesting.
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise _bad() from exc
     if not isinstance(data, dict):
         raise _bad()
     # Re-encoding also rejects duplicate keys (json keeps the last one, so
     # the bytes differ), floats, NaN and Infinity (_check_value).
-    if canonical_json(data) != raw:
+    try:
+        encoded = canonical_json(data)
+    except (ValueError, RecursionError) as exc:
+        raise _bad() from exc
+    if encoded != raw:
         raise _bad("Dokument organizacji nie jest w postaci kanonicznej.")
     return data
 
@@ -712,15 +721,24 @@ class Directory:
         return None
 
     def group_recipients(self, group_id: bytes, now: float | None = None) -> tuple[Certificate, ...]:
-        """Active certificates of a group's members (one per device)."""
+        """Active certificates of a group's members: one per device (X25519
+        key), the newest by ``(issued_at, serial)`` if a device has several."""
         group = self.group(group_id)
         if group is None:
             raise GroupPermissionError("Nieznana grupa.")
         active = self.active_members(now)
-        if group.all_members:
-            return active
-        wanted = set(group.members)
-        return tuple(c for c in active if c.member_id in wanted)
+        if not group.all_members:
+            wanted = set(group.members)
+            active = tuple(c for c in active if c.member_id in wanted)
+        # One certificate per X25519 key: a directory may still hold the old
+        # certificate of a renewed device, and both would otherwise get a
+        # copy. Keep the newest, as find_by_box_key does.
+        newest: dict[bytes, Certificate] = {}
+        for cert in active:
+            kept = newest.get(cert.box_key)
+            if kept is None or (cert.issued_at, cert.serial) > (kept.issued_at, kept.serial):
+                newest[cert.box_key] = cert
+        return tuple(c for c in active if newest[c.box_key] is c)
 
     def check_group_sender(self, group_id: bytes, sender_box_key: PublicKey | bytes | str,
                            now: float | None = None) -> Certificate:
@@ -1156,7 +1174,7 @@ def _build_request(private_key: PrivateKey, admin_box_key: bytes, *, kind: str,
     return canonical_json(_sign(sk, CONTEXT_ENROLL, body))
 
 
-def _parse_request(raw: bytes, admin_private_key: PrivateKey, *, kind: str,
+def _parse_request(raw: str | bytes, admin_private_key: PrivateKey, *, kind: str,
                    expected_org: str, now: float | None) -> EnrolmentRequest:
     data = _parse_canonical(raw, MAX_REQUEST_BYTES)
     ref_field = "token" if kind == _KIND_JOIN else "serial"
@@ -1278,8 +1296,7 @@ def parse_renewal_request(admin_private_key: PrivateKey, body: str, *,
     :param sender_box_key: the sender key authenticated by the envelope; it
         must be the key in the request.
     """
-    request = _parse_request(body.encode("utf-8") if isinstance(body, str) else body,
-                             admin_private_key, kind=_KIND_RENEW,
+    request = _parse_request(body, admin_private_key, kind=_KIND_RENEW,
                              expected_org=org_id_value, now=now)
     if request.box_key != _box_key_bytes(sender_box_key):
         raise OrgVerificationError("Prośbę o odnowienie wysłał inny klucz.")

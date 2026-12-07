@@ -56,7 +56,7 @@ signed bytes = "NGS1" | len(context) (1 byte) | context (ASCII) | canonical JSON
 | directory | `org-directory` | organisation key |
 | join or renewal request | `org-enroll` | the requesting device's Ed25519 key |
 
-Parsers MUST accept only the canonical encoding (re-encode and compare bytes), MUST reject unknown fields and MUST reject any `v` other than 1. Version 1 has no optional extensions: a new field requires `v: 2`. This makes every document have exactly one byte representation and one digest, and prevents an older client from silently ignoring a field that carries meaning.
+Parsers MUST accept only the canonical encoding (re-encode and compare bytes), MUST reject unknown fields and MUST reject any `v` other than 1. Anything that fails to decode, including an integer literal too long for the parser (Python 3.11+ refuses more than 4300 digits) or nesting too deep for it, MUST be reported as a malformed document (`InvalidOrgDocument`, since 0.18.0), never as an unexpected error: an application that fails on one item of a mailbox in another way may retry it forever. Negative vectors are in `tests/vectors/org-v1.json` (`invalid`, `invalid_join_request`). Version 1 has no optional extensions: a new field requires `v: 2`. This makes every document have exactly one byte representation and one digest, and prevents an older client from silently ignoring a field that carries meaning.
 
 ## 4. Member certificate
 

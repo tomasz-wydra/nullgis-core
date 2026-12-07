@@ -113,6 +113,42 @@ class TestCanonicalJson:
         with pytest.raises(InvalidOrgDocument):
             org.canonical_json({"x": bad} if not isinstance(bad, dict) else bad)
 
+    # Audit 2026-12-07 #3: every decode error must be InvalidOrgDocument.
+    # ValueError from the int-string limit (Python 3.11+, over 4300 digits)
+    # or RecursionError used to escape and stop a mailbox loop.
+    BIG_INT = '{"a":' + "1" * 5000 + "}"
+
+    @pytest.mark.parametrize("text", [
+        BIG_INT,
+        BIG_INT.encode(),
+        '{"a":[' + "1" * 5000 + "]}",
+        '{"a":' + "[" * 2000 + "]" * 2000 + "}",       # json.loads accepts, re-encoding recurses
+        '{"a":' + "[" * 200_000 + "]" * 200_000 + "}",  # json.loads recurses
+        '{"a":' + '{"b":' * 2000 + "1" + "}" * 2000 + "}",
+        b'{"a":"\xff"}', b'{"a":"\xed\xa0\x80"}',      # not UTF-8, encoded surrogate
+        '{"a":"\ud800"}', "\ud800",
+    ], ids=["big-int", "big-int-bytes", "big-int-in-list", "nested-2000", "nested-200000",
+            "nested-objects", "not-utf8", "utf8-surrogate", "escaped-surrogate", "lone-surrogate"])
+    def test_parse_errors_are_invalid_documents(self, text):
+        with pytest.raises(InvalidOrgDocument):
+            org._parse_canonical(text, 10 * 1024 * 1024)
+
+    @pytest.mark.parametrize("parse", [org.parse_certificate, org.parse_directory])
+    @pytest.mark.parametrize("text", [
+        BIG_INT, '{"a":' + "[" * 2000 + "]" * 2000 + "}",
+        '{"a":' + "[" * 4000 + "]" * 4000 + "}",
+    ], ids=["big-int", "nested-2000", "nested-4000"])
+    def test_signed_documents_refuse_big_integers_and_nesting(self, org_key, parse, text):
+        with pytest.raises(InvalidOrgDocument):
+            parse(text, org_key.verify_key)
+
+    @pytest.mark.parametrize("text", ['{"a":' + "1" * 1000 + "}",
+                                      '{"a":' + "[" * 500 + "]" * 500 + "}"],
+                             ids=["big-int", "nested-500"])
+    def test_directory_changed_refuses_big_integer_and_nesting(self, text):
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_directory_changed(text)
+
     def test_parser_requires_canonical_form(self, org_key, team):
         text = team[1]["jan"].to_json()
         pretty = json.dumps(json.loads(text), indent=1, ensure_ascii=False)
@@ -435,6 +471,43 @@ class TestGroups:
             d.check_group_sender(everyone.group_id, devices["jan"].box_b64, late)
         assert d.group_recipients(everyone.group_id, late) == ()
 
+    def test_one_recipient_per_device_key(self, org_key, team):
+        """Audit 2026-12-07 #10: a renewed device whose old certificate is
+        still in the directory gets one copy, under the newest certificate.
+        Other devices of the same person (other keys) still get theirs."""
+        devices, certs = team
+        jan = devices["jan"]
+        renewed = issue(org_key, jan, issued_at=NOW + DAY)
+        laptop = issue(org_key, Device(member_id=jan.member_id), "Jan (laptop)")
+        everyone = org.Group(org.new_id(), "Wszyscy", all_members=True)
+        ir = org.Group(org.new_id(), "IR", members=(jan.member_id,))
+        d = directory(org_key, [renewed, certs["jan"], laptop, certs["ewa"]],
+                      groups=[everyone, ir])
+        d = org.parse_directory(d.to_json(), org_key.verify_key)
+        assert len(d.active_members(NOW + DAY)) == 4
+        assert sorted(d.group_recipients(ir.group_id, NOW + DAY), key=lambda c: c.serial) == \
+            sorted([renewed, laptop], key=lambda c: c.serial)
+        assert set(d.group_recipients(everyone.group_id, NOW + DAY)) == \
+            {renewed, laptop, certs["ewa"]}
+        # Same issued_at: the higher serial wins, as in find_by_box_key.
+        twin = issue(org_key, jan)
+        d = directory(org_key, [certs["jan"], twin], groups=[ir])
+        (only,) = d.group_recipients(ir.group_id, NOW)
+        assert only == max(certs["jan"], twin, key=lambda c: c.serial)
+        assert only == d.find_by_box_key(jan.sk.public_key)
+
+    def test_newest_inactive_certificate_leaves_the_active_one(self, org_key, team):
+        """Only active certificates compete: a newer one that is not valid
+        yet does not hide the current one."""
+        devices, certs = team
+        jan = devices["jan"]
+        newer = issue(org_key, jan, issued_at=NOW, not_before=NOW + 7 * DAY)
+        ir = org.Group(org.new_id(), "IR", members=(jan.member_id,))
+        d = directory(org_key, [certs["jan"], newer], groups=[ir])
+        assert d.group_recipients(ir.group_id, NOW) == (certs["jan"],)
+        assert d.group_recipients(ir.group_id, NOW + 8 * DAY) == \
+            (max(certs["jan"], newer, key=lambda c: c.serial),)
+
     def test_unknown_group(self, setup):
         d, devices, *_ = setup
         with pytest.raises(GroupPermissionError, match="Nieznana"):
@@ -681,6 +754,23 @@ class TestJoinRequest:
         with pytest.raises(InvalidOrgDocument):
             org.open_join_request(admin, wire, org_id_value=inv.org_id, now=NOW)
 
+    @pytest.mark.parametrize("body", [
+        b'{"a":' + b"1" * 5000 + b"}",
+        b'{"a":' + b"[" * 2000 + b"]" * 2000 + b"}",
+        b'{"a":' + b"[" * 4000 + b"]" * 4000 + b"}",
+        b"\xff",
+    ], ids=["big-int", "nested-2000", "nested-4000", "not-utf8"])
+    def test_crafted_body_is_invalid_not_a_crash(self, invite, body):
+        """Audit 2026-12-07 #3: any guest could stop the admin's mailbox with
+        a sealed body that json.loads refuses with a plain ValueError."""
+        from nacl.public import PublicKey, SealedBox
+        inv, admin = invite
+        sealed = SealedBox(PublicKey(inv.admin_key)).encrypt(body)
+        wire = base64.b64encode(b"NGR1\x01" + sealed).decode()
+        assert org.is_join_request(wire)
+        with pytest.raises(InvalidOrgDocument):
+            org.open_join_request(admin, wire, org_id_value=inv.org_id, now=NOW)
+
     def test_newer_request_format(self, invite):
         inv, admin = invite
         wire = base64.b64encode(b"NGR1\x02" + b"\0" * 64).decode()
@@ -725,6 +815,17 @@ class TestRenewal:
             org.parse_renewal_request(PrivateKey.generate(), body,
                                       org_id_value=org.org_id(org_key.verify_key),
                                       sender_box_key=jan.box_b64, now=NOW)
+
+
+    @pytest.mark.parametrize("body", [
+        '{"a":' + "1" * 5000 + "}", b'{"a":' + b"1" * 5000 + b"}",
+        '{"a":' + "[" * 2000 + "]" * 2000 + "}", "\ud800", b"\xff", None,
+    ], ids=["big-int", "big-int-bytes", "nested-2000", "lone-surrogate", "not-utf8", "none"])
+    def test_malformed_body_is_invalid(self, invite, body):
+        _, admin = invite
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_renewal_request(admin, body, org_id_value="x",
+                                      sender_box_key=Device().box_b64, now=NOW)
 
 
 class TestDirectoryChanged:
@@ -794,6 +895,19 @@ class TestVectors:
         assert req.confirmation_code == stored["confirmation_code"]
         assert signing.encode_verify_key(signing.decode_verify_key(stored["member_signing_key"])) \
             == base64.b64encode(req.sign_key).decode()
+
+    def test_negative_vectors_are_invalid(self, stored):
+        """Since 0.18.0 (audit 2026-12-07 #3): malformed, not a crash."""
+        key = stored["org_key"]
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_certificate(stored["invalid"]["certificate_big_integer"], key)
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_directory(stored["invalid"]["directory_big_integer"], key)
+        admin = PrivateKey(base64.b64decode(stored["admin_x25519_private_key"]))
+        wire = stored["invalid_join_request"]["wire"]
+        assert org.is_join_request(wire)
+        with pytest.raises(InvalidOrgDocument):
+            org.open_join_request(admin, wire, org_id_value=stored["org_id"], now=stored["now"])
 
 
 # ─────────────────────────────────────────────────────────────────
