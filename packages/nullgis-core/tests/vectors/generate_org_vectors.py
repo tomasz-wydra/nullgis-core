@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Test vectors for the organisation formats (v1), for other implementations.
 
-Every value except ``join_request.wire`` is deterministic (Ed25519 signatures
-are deterministic, keys come from fixed seeds), so ``tests/test_org.py``
-rebuilds them and compares. The join request uses a sealed box with a random
-ephemeral key; the stored one is only opened.
+Every value except ``join_request.wire`` and ``invalid_join_request.wire`` is
+deterministic (Ed25519 signatures are deterministic, keys come from fixed
+seeds), so ``tests/test_org.py`` rebuilds them and compares. The join requests
+use a sealed box with a random ephemeral key; the stored ones are only opened.
+
+``invalid`` and ``invalid_join_request`` hold negative vectors: documents every implementation MUST
+reject as malformed (``InvalidOrgDocument`` here) rather than fail in another
+way. Since 0.18.0: a JSON integer of 5000 digits, which Python 3.11+ refuses
+with a plain ``ValueError`` and other parsers may turn into a float or a
+big number.
 
 Regenerate (only when the format changes on purpose)::
 
@@ -16,7 +22,7 @@ import base64
 import json
 from pathlib import Path
 
-from nacl.public import PrivateKey
+from nacl.public import PrivateKey, PublicKey, SealedBox
 from nacl.signing import SigningKey
 
 from nullgis_core import org, qr_payload, signing
@@ -41,6 +47,9 @@ TOKEN = bytes([0xE0] * 16)
 
 def _b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode("ascii")
+
+
+BIG_INTEGER_DOCUMENT = '{"a":' + "1" * 5000 + "}"
 
 
 def build() -> dict:
@@ -91,7 +100,17 @@ def build() -> dict:
         "confirmation_code": org.confirmation_code(
             member, org_id_value=invite.org_id, token=TOKEN, admin_key=invite.admin_key),
         "directory_changed_body": org.directory_changed_body(invite.org_id, 1),
+        "invalid": {
+            "certificate_big_integer": BIG_INTEGER_DOCUMENT,
+            "directory_big_integer": BIG_INTEGER_DOCUMENT,
+        },
     }
+
+
+def invalid_join_request(invite: qr_payload.Invite) -> str:
+    """A well-formed ``NGR1`` envelope whose sealed body is the big integer."""
+    sealed = SealedBox(PublicKey(invite.admin_key)).encrypt(BIG_INTEGER_DOCUMENT.encode())
+    return base64.b64encode(b"NGR1\x01" + sealed).decode("ascii")
 
 
 def main() -> None:
@@ -103,6 +122,7 @@ def main() -> None:
         "created_at": NOW,
         "wire": org.create_join_request(member, invite, "Jan Kowalski", now=NOW),
     }
+    data["invalid_join_request"] = {"wire": invalid_join_request(invite)}
     PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {PATH}")
 

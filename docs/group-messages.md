@@ -62,7 +62,7 @@ The canonical body is at most 32 KiB, so that a sealed envelope stays within the
 
 ### 4.1. Sender
 
-1. Take the recipients from the current verified directory: the active certificates of the group's members (`Directory.group_recipients`, one certificate per device), normally without the sender's own `member_id` (`group.recipients(..., exclude_member_ids=...)`). Applications MAY exclude other entries they know to be technical (for example a recovery key).
+1. Take the recipients from the current verified directory: the active certificates of the group's members (`Directory.group_recipients`, one certificate per device: if the directory holds several active certificates of one X25519 key, for example the old one of a renewed device, only the newest by `(issued_at, serial)` is used, as for `Directory.find_by_box_key`; since 0.18.0), normally without the sender's own `member_id` (`group.recipients(..., exclude_member_ids=...)`). Applications MAY exclude other entries they know to be technical (for example a recovery key).
 2. Build and sign the body once (`group.create_message`).
 3. Seal one envelope of type `GROUP_MESSAGE` per recipient certificate and send it to that recipient's mailbox.
 

@@ -212,6 +212,35 @@ class TestMessage:
         assert {c.name for c in out} == {"Anna Nowak", "Ewa Lis"}
         assert {c.name for c in group.recipients(d, IR, now=NOW)} == {"Jan Kowalski", "Ewa Lis"}
 
+    def test_recipients_one_copy_per_device_after_renewal(self, setup, org_key):
+        """Audit 2026-12-07 #10: the old and the renewed certificate of one
+        device are both in the directory; the device gets one copy, under the
+        renewed certificate, and messages signed under the old serial still
+        verify."""
+        devices, certs, d = setup
+        msg = _send(devices, certs)
+        renewed = issue(org_key, devices["jan"], "Jan Kowalski", issued_at=NOW + 60)
+        d2 = directory(org_key, [certs["anna"], certs["jan"], renewed, certs["ewa"]],
+                       version=2, groups=list(d.groups))
+        out = group.recipients(d2, ALL, exclude_member_ids=[devices["anna"].member_id],
+                               now=NOW + 60)
+        assert sorted(out, key=lambda c: c.serial) == sorted([renewed, certs["ewa"]],
+                                                             key=lambda c: c.serial)
+        assert group.verify_message(d2, msg.to_json(), devices["jan"].box_b64,
+                                    my_member_id=devices["ewa"].member_id,
+                                    now=NOW + 60).sender == certs["jan"]
+
+    @pytest.mark.parametrize("body", [
+        '{"a":' + "1" * 5000 + "}",
+        '{"a":' + "[" * 2000 + "]" * 2000 + "}",
+        '{"a":' + "[" * 200_000 + "]" * 200_000 + "}",
+    ], ids=["big-int", "nested-2000", "nested-200000"])
+    def test_big_integer_and_deep_nesting_are_invalid(self, body):
+        """Audit 2026-12-07 #3: the shared parser maps every decode error."""
+        for parse in (group.parse_message, group.parse_receipt):
+            with pytest.raises(InvalidOrgDocument):
+                parse(body)
+
 
 # ─────────────────────────────────────────────────────────────────
 # Receipts
