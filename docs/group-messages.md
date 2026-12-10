@@ -140,4 +140,4 @@ An acknowledgement can be verified later by anyone holding the acknowledging mem
 
 ## 8. Test vectors
 
-`packages/nullgis-core/tests/vectors/group-v1.json` (with the organisation, keys and directory of `org-v1.json`) contains a group message with two lines and `ack_required`, the acknowledgement payload, and a receipt with one acknowledgement and one `read` entry, with the sender keys needed to verify them. All values are deterministic and rebuilt by the test suite (`generate_group_vectors.py`). The keys are published test values and must never be used for anything else.
+`packages/nullgis-core/tests/vectors/group-v1.json` (with the organisation, keys and directory of `org-v2.json`; rebuilt in 0.19.0 because the directory changed, the group documents did not) contains a group message with two lines and `ack_required`, the acknowledgement payload, and a receipt with one acknowledgement and one `read` entry, with the sender keys needed to verify them. All values are deterministic and rebuilt by the test suite (`generate_group_vectors.py`). The keys are published test values and must never be used for anything else.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Test vectors for the organisation formats (v1), for other implementations.
+"""Test vectors for the organisation formats (v2), for other implementations.
 
 Every value except ``join_request.wire`` and ``invalid_join_request.wire`` is
 deterministic (Ed25519 signatures are deterministic, keys come from fixed
@@ -28,11 +28,12 @@ from nacl.signing import SigningKey
 from nullgis_core import org, qr_payload, signing
 from nullgis_core._codec import b64url_encode
 
-PATH = Path(__file__).with_name("org-v1.json")
+PATH = Path(__file__).with_name("org-v2.json")
 
 NOW = 1_800_000_000
 YEAR = 365 * 24 * 60 * 60
 RELAY = "https://nullgis.example.org"
+RESERVE_RELAY = "https://zapas.example.net"
 
 ORG_SEED = bytes(range(0, 32))
 ADMIN_SK = bytes(range(32, 64))
@@ -62,14 +63,15 @@ def build() -> dict:
         return org.issue_certificate(
             org_key, member_id=member_id, serial=serial, name=name, role=role, title=title,
             box_key=pk.public_key, sign_key=signing.derive_signing_key(pk).verify_key,
-            relay_url=RELAY, issued_at=NOW, not_after=NOW + YEAR,
+            issued_at=NOW, not_after=NOW + YEAR,
         )
 
     admin_cert = cert(admin, ADMIN_ID, ADMIN_SERIAL, "Anna Nowak", "admin")
     member_cert = cert(member, MEMBER_ID, MEMBER_SERIAL, "Jan Kowalski", "member",
                        "Dyżurny SCADA")
     directory = org.sign_directory(
-        org_key, org_name="Ciepłownia Miejska sp. z o.o.", version=1, issued_at=NOW,
+        org_key, org_name="Ciepłownia Miejska sp. z o.o.",
+        relays=[RELAY, RESERVE_RELAY], version=1, issued_at=NOW,
         expires_at=NOW + 7 * 24 * 60 * 60, members=[admin_cert, member_cert],
         revoked=[org.Revocation(bytes([0xC2] * 16), NOW - 60, "lost_device")],
         groups=[org.Group(GROUP_ID, "Wszyscy", all_members=True)],
@@ -81,7 +83,7 @@ def build() -> dict:
     )
     member_sign = signing.derive_signing_key(member).verify_key
     return {
-        "description": "NULLGIS organisation formats v1 test vectors (nullgis-core 0.12.0). "
+        "description": "NULLGIS organisation formats v2 test vectors (nullgis-core 0.19.0). "
                        "Keys are test-only; never use them for anything else.",
         "now": NOW,
         "org_key_seed": _b64(ORG_SEED),

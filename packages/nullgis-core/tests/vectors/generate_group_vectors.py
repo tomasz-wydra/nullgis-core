@@ -5,7 +5,7 @@ implementations.
 Every value is deterministic (keys from fixed seeds, Ed25519 signatures are
 deterministic), so ``tests/test_group.py`` rebuilds them and compares. The
 directory, organisation key and member keys are the ones of
-``org-v1.json``.
+``org-v2.json``.
 
 Regenerate (only when the format changes on purpose)::
 
@@ -51,8 +51,9 @@ def build() -> dict:
     ])
     return {
         "description": "NULLGIS group message and receipt v1 test vectors "
-                       "(nullgis-core 0.13.0). Organisation, keys and directory as in "
-                       "org-v1.json. Keys are test-only; never use them for anything else.",
+                       "(nullgis-core 0.13.0; rebuilt for organisation formats v2 in 0.19.0). "
+                       "Organisation, keys and directory as in "
+                       "org-v2.json. Keys are test-only; never use them for anything else.",
         "now": now,
         "org_key": key,
         "directory": base["directory"],

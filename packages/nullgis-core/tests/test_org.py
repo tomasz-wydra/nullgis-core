@@ -71,13 +71,14 @@ def issue(org_key, device, name="Jan Kowalski", role="member", *, issued_at=NOW,
     return org.issue_certificate(
         org_key, member_id=device.member_id, name=name, role=role,
         box_key=device.sk.public_key, sign_key=device.sign.verify_key,
-        relay_url=RELAY, issued_at=issued_at, not_after=not_after, **kw)
+        issued_at=issued_at, not_after=not_after, **kw)
 
 
 def directory(org_key, members, version=1, **kw):
     kw.setdefault("org_name", "Ciepłownia Miejska")
     kw.setdefault("issued_at", NOW)
     kw.setdefault("expires_at", NOW + 7 * DAY)
+    kw.setdefault("relays", [RELAY])
     return org.sign_directory(org_key, version=version, members=members, **kw)
 
 
@@ -229,7 +230,7 @@ class TestCertificate:
         d = Device()
         cert = org.issue_certificate(
             org_key, member_id=d.member_id, name="X", role="member", box_key=d.box_b64,
-            sign_key=signing.encode_verify_key(d.sign.verify_key), relay_url=RELAY,
+            sign_key=signing.encode_verify_key(d.sign.verify_key),
             not_after=NOW + YEAR, issued_at=NOW)
         assert cert.box_key == bytes(d.sk.public_key)
         assert cert.sign_key == bytes(d.sign.verify_key)
@@ -261,8 +262,7 @@ class TestCertificate:
         {"extra": 1}, {"role": "owner"}, {"name": ""}, {"name": " Jan"},
         {"name": "x" * 129}, {"title": ""}, {"serial": "AAAA"},
         {"box_key": b64url_encode(b"\0" * 31)}, {"not_after": NOW},
-        {"relay_url": "ftp://x"}, {"relay_url": "https://u:p@x"},
-        {"relay_url": " https://x"}, {"issued_at": True}, {"issued_at": -1},
+        {"relay_url": RELAY}, {"issued_at": True}, {"issued_at": -1},
     ])
     def test_malformed_fields(self, org_key, team, change):
         data = json.loads(team[1]["jan"].to_json())
@@ -270,7 +270,7 @@ class TestCertificate:
         with pytest.raises(InvalidOrgDocument):
             org.parse_certificate(resign(org_key, data, org.CONTEXT_CERT), org_key.verify_key)
 
-    @pytest.mark.parametrize("missing", ["v", "serial", "member_id", "relay_url", "sig"])
+    @pytest.mark.parametrize("missing", ["v", "serial", "member_id", "issuer", "sig"])
     def test_missing_field(self, org_key, team, missing):
         data = json.loads(team[1]["jan"].to_json())
         del data[missing]
@@ -279,8 +279,14 @@ class TestCertificate:
 
     def test_newer_version(self, org_key, team):
         data = json.loads(team[1]["jan"].to_json())
-        data["v"] = 2
+        data["v"] = 3
         with pytest.raises(UnsupportedOrgDocument, match="Zaktualizuj"):
+            org.parse_certificate(resign(org_key, data, org.CONTEXT_CERT), org_key.verify_key)
+
+    def test_version_1_with_relay_is_refused(self, org_key, team):
+        data = json.loads(team[1]["jan"].to_json())
+        data.update(v=1, relay_url=RELAY)
+        with pytest.raises(UnsupportedOrgDocument, match="od nowa"):
             org.parse_certificate(resign(org_key, data, org.CONTEXT_CERT), org_key.verify_key)
 
     def test_issue_refuses_invalid_fields(self, org_key):
@@ -303,6 +309,67 @@ class TestCertificate:
 # ─────────────────────────────────────────────────────────────────
 # Directory
 # ─────────────────────────────────────────────────────────────────
+
+class TestRelays:
+    """v2: the organisation's relays are in the directory, order = priority."""
+
+    def test_order_is_kept_and_first_is_primary(self, org_key, team):
+        relays = ["https://zapas.example.org", "https://a.example.org"]
+        d = directory(org_key, team[1].values(), relays=relays)
+        parsed = org.parse_directory(d.to_json(), org_key.verify_key)
+        assert parsed.relays == tuple(relays)
+        assert parsed.primary_relay == "https://zapas.example.org"
+        assert json.loads(d.to_json())["relays"] == relays
+
+    def test_certificate_has_no_relay(self, team):
+        assert "relay_url" not in json.loads(team[1]["jan"].to_json())
+
+    @pytest.mark.parametrize("relays", [
+        "https://x", [], ["https://a", "https://b", "https://c", "https://d"],
+        ["ftp://x"], ["https://u:p@x"], [" https://x"], [""], [1],
+        ["https://x.org", "https://X.org/"], ["https://x.org", "https://x.org:443"],
+    ])
+    def test_malformed_relays(self, org_key, team, relays):
+        data = json.loads(directory(org_key, team[1].values()).to_json())
+        data["relays"] = relays
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_directory(resign(org_key, data), org_key.verify_key)
+
+    def test_sign_directory_refuses_duplicates(self, org_key, team):
+        with pytest.raises(InvalidOrgDocument, match="dwa razy"):
+            directory(org_key, team[1].values(), relays=[RELAY, RELAY + "/"])
+
+    def test_three_relays_and_other_paths_are_fine(self, org_key, team):
+        relays = ["https://x.org", "https://x.org/b", "http://y.org:8080"]
+        assert directory(org_key, team[1].values(), relays=relays).relays == tuple(relays)
+
+    def test_missing_relays(self, org_key, team):
+        data = json.loads(directory(org_key, team[1].values()).to_json())
+        del data["relays"]
+        with pytest.raises(InvalidOrgDocument):
+            org.parse_directory(resign(org_key, data), org_key.verify_key)
+
+    def test_relay_change_is_an_event_and_needs_no_new_certificates(self, org_key, team):
+        old = directory(org_key, team[1].values())
+        new = directory(org_key, team[1].values(), version=2,
+                        relays=["https://nowy.example.org", RELAY])
+        update = org.verify_update(old, new.to_json(), org_key.verify_key)
+        assert [e.kind for e in update.events] == [org.EventKind.RELAYS_CHANGED]
+        assert new.members == old.members
+
+    def test_relay_cannot_be_changed_without_the_key(self, org_key, team):
+        data = json.loads(directory(org_key, team[1].values()).to_json())
+        data["relays"] = ["https://evil.example.org"]
+        with pytest.raises(OrgVerificationError, match="Podpis"):
+            org.parse_directory(org.canonical_json(data), org_key.verify_key)
+
+    def test_version_1_directory_is_refused(self, org_key, team):
+        data = json.loads(directory(org_key, team[1].values()).to_json())
+        data["v"] = 1
+        del data["relays"]
+        with pytest.raises(UnsupportedOrgDocument, match="od nowa"):
+            org.parse_directory(resign(org_key, data), org_key.verify_key)
+
 
 class TestDirectory:
 
@@ -869,7 +936,7 @@ class TestVectors:
 
     @pytest.fixture(scope="class")
     def stored(self):
-        path = Path(__file__).parent / "vectors" / "org-v1.json"
+        path = Path(__file__).parent / "vectors" / "org-v2.json"
         return json.loads(path.read_text(encoding="utf-8"))
 
     def test_deterministic_values_match(self, stored):

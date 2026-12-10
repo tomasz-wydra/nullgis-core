@@ -1,10 +1,12 @@
-# Organisation certificates, directory and enrolment (`v1`)
+# Organisation certificates, directory and enrolment (`v2`)
 
-This document specifies how a NULLGIS organisation vouches for its members: the member certificate, the signed directory with its revocation list and group definitions, the invitation carried in a QR or text code, the join and renewal requests, and the messages that carry them. It is the contract implemented by `nullgis_core.org` and `nullgis_core.qr_payload` (`nullgis-core` 0.12.0 and later). Another client should be able to join an organisation, verify its directory and enforce group rights using only this document and the test vectors.
+This document specifies how a NULLGIS organisation vouches for its members: the member certificate, the signed directory with its revocation list and group definitions, the invitation carried in a QR or text code, the join and renewal requests, and the messages that carry them. It is the contract implemented by `nullgis_core.org` and `nullgis_core.qr_payload` (`nullgis-core` 0.12.0 and later; format version 2 since 0.19.0). Another client should be able to join an organisation, verify its directory and enforce group rights using only this document and the test vectors.
 
 How the relay stores and serves the directory (`GET`/`PUT /org/{org_id}/directory`) is part of the relay protocol: [relay-auth.md, section 9](relay-auth.md#9-organisation-directory-since-nullgis-core-0120). Administrator user interface, storage of the organisation key and backups are application matters and are out of scope.
 
-Status: format version 1. This is a project specification, not an audited standard. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+Status: format version 2. This is a project specification, not an audited standard. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+**Changes in version 2** (`nullgis-core` 0.19.0): the relay address moved from each certificate (`relay_url`) to the directory, which lists one to three relays of the organisation (`relays`, [section 5.4](#54-relays)). An organisation can thus have a reserve relay, and changing its relays needs one new directory instead of a new certificate for every member. All organisation documents (certificates, directories, requests, `ORG_DIRECTORY_CHANGED`) carry `v: 2`; version 1 documents MUST be rejected, so an organisation created with an older version has to be created again. The invitation (QR type `invite`) and the group documents of [group-messages.md](group-messages.md) did not change.
 
 ---
 
@@ -56,7 +58,7 @@ signed bytes = "NGS1" | len(context) (1 byte) | context (ASCII) | canonical JSON
 | directory | `org-directory` | organisation key |
 | join or renewal request | `org-enroll` | the requesting device's Ed25519 key |
 
-Parsers MUST accept only the canonical encoding (re-encode and compare bytes), MUST reject unknown fields and MUST reject any `v` other than 1. Anything that fails to decode, including an integer literal too long for the parser (Python 3.11+ refuses more than 4300 digits) or nesting too deep for it, MUST be reported as a malformed document (`InvalidOrgDocument`, since 0.18.0), never as an unexpected error: an application that fails on one item of a mailbox in another way may retry it forever. Negative vectors are in `tests/vectors/org-v1.json` (`invalid`, `invalid_join_request`). Version 1 has no optional extensions: a new field requires `v: 2`. This makes every document have exactly one byte representation and one digest, and prevents an older client from silently ignoring a field that carries meaning.
+Parsers MUST accept only the canonical encoding (re-encode and compare bytes), MUST reject unknown fields and MUST reject any `v` other than 2. Anything that fails to decode, including an integer literal too long for the parser (Python 3.11+ refuses more than 4300 digits) or nesting too deep for it, MUST be reported as a malformed document (`InvalidOrgDocument`, since 0.18.0), never as an unexpected error: an application that fails on one item of a mailbox in another way may retry it forever. A parser SHOULD check `v` before the other fields, so that a document of another version is reported as unsupported rather than malformed. Negative vectors are in `tests/vectors/org-v2.json` (`invalid`, `invalid_join_request`). Version 2 has no optional extensions: a new field requires `v: 3`. This makes every document have exactly one byte representation and one digest, and prevents an older client from silently ignoring a field that carries meaning.
 
 ## 4. Member certificate
 
@@ -70,13 +72,12 @@ Parsers MUST accept only the canonical encoding (re-encode and compare bytes), M
   "not_after": 1831536000,
   "not_before": 1800000000,
   "org_id": "<org_id>",
-  "relay_url": "https://nullgis.example.org",
   "role": "member",
   "serial": "<16 B>",
   "sig": "<64 B>",
   "sign_key": "<Ed25519, 32 B>",
   "title": "Dyżurny SCADA",
-  "v": 1
+  "v": 2
 }
 ```
 
@@ -85,9 +86,8 @@ Parsers MUST accept only the canonical encoding (re-encode and compare bytes), M
 | `name` | 1–128 characters, no leading or trailing whitespace; assigned by the administrator |
 | `role` | `"admin"` or `"member"` |
 | `title` | optional, 1–128 characters, display only; omitted when empty |
-| `relay_url` | required; `http` or `https`, with a host, without user name or password, at most 2048 characters |
 | `issued_at`, `not_before`, `not_after` | Unix seconds; `not_after` > `not_before` |
-| `issuer` | the key that signed the certificate. In v1 it MUST equal `org_id`. The field exists so delegated issuers can be added later without a format change |
+| `issuer` | the key that signed the certificate. In v2, as in v1, it MUST equal `org_id`. The field exists so delegated issuers can be added later without a format change |
 
 Maximum encoded size: 8 KiB.
 
@@ -99,6 +99,8 @@ Maximum encoded size: 8 KiB.
 | valid | otherwise, *t* ≤ `not_after` | confirmed member |
 | expired | `not_after` < *t* ≤ `not_after` + 30 days | still confirmed; the client SHOULD warn |
 | lapsed | later | no longer confirmed by the organisation (treated as an unverified contact) |
+
+A certificate names no relay: every member has a mailbox on each relay of the directory ([section 5.4](#54-relays)). Version 1 certificates had a required `relay_url`.
 
 A device has one key and one certificate at a time. A person with two devices has two certificates under one `member_id`. Renewal issues a new certificate (new `serial`) for the same key.
 
@@ -113,9 +115,10 @@ A device has one key and one certificate at a time. A person with two devices ha
   "org_id": "<org_id>",
   "org_name": "Ciepłownia Miejska sp. z o.o.",
   "policy": { "allow_external_contacts": true },
+  "relays": [ "https://nullgis.example.org", "https://zapas.example.net" ],
   "revoked": [ { "reason": "lost_device", "revoked_at": 1799999940, "serial": "<16 B>" } ],
   "sig": "<64 B>",
-  "v": 1,
+  "v": 2,
   "version": 42
 }
 ```
@@ -123,6 +126,7 @@ A device has one key and one certificate at a time. A person with two devices ha
 | Field | Rules |
 |---|---|
 | `org_name` | 1–200 characters, no leading or trailing whitespace |
+| `relays` | 1–3 relay URLs, primary first; the order is the priority, so this array is **not** sorted. Each: `http` or `https`, with a host, without user name or password, no surrounding whitespace, at most 2048 characters. No two entries may name the same relay: compared as scheme, lower-case host, port (default 443 or 80) and path without a trailing slash |
 | `version` | ≥ 1; grows by at least 1 with every change |
 | `issued_at`, `expires_at` | `expires_at` > `issued_at`. The administrator's application re-signs the directory before it expires (default lifetime 7 days) |
 | `policy.allow_external_contacts` | whether members may keep manually added contacts outside the organisation (enforced by the member's application) |
@@ -136,7 +140,7 @@ Maximum encoded size: 8 MiB (a certificate is about 570 bytes, so 200 members ar
 
 A client MUST reject the directory unless all of the following hold, checked against the organisation key pinned from the invitation:
 
-1. it is canonical, well formed and `v` is 1;
+1. it is canonical, well formed and `v` is 2;
 2. `org_id` equals `org_id` of the pinned key, and the directory signature verifies;
 3. every certificate in `members` has the same `org_id`, `issuer` equal to `org_id`, and a signature that verifies with the organisation key;
 4. no `serial` in `revoked` appears in `members`;
@@ -175,8 +179,22 @@ The difference between *P* and *N* is reported as events, which a client records
 | `member_removed` | a `member_id` with no certificate left |
 | `group_added`, `group_changed`, `group_removed` | by `group_id` |
 | `policy_changed`, `org_name_changed` | |
+| `relays_changed` | `relays` differs from *P* (entries or order) |
 
 A key change of an organisation member is confirmed by the organisation and SHOULD be shown as neutral information, not as the alarm used for manual contacts.
+
+### 5.4. Relays
+
+The relays in `relays` are the organisation's relays, all equal in what they hold: each keeps a copy of the directory and a mailbox for every member. The relay itself stays untrusted, and a relay that is down or withholds messages is handled by the next one. A client SHOULD:
+
+- **receive** from every relay in the list (a session and a mailbox poll on each). The same envelope arriving through two relays is caught by the replay register ([message-envelope.md](message-envelope.md));
+- **send** an envelope to the first relay that accepts it, in list order. On a network error, a timeout or a 5xx answer it tries the next relay. A rate limit (`429`) or a refusal (`4xx`) is not a reason to switch: the next relay would apply the same rules, and a message sent to all relays would double the load and the copies. An envelope is never sent to all relays at once;
+- **fetch** the directory from the first relay that answers. A relay serving an older directory cannot cause harm, because of the rollback rule in 5.2; a client MAY try the next relay when the version it got is not newer than one announced by `ORG_DIRECTORY_CHANGED`;
+- (administrator) **publish** every new directory to all relays in the new list, and also to those removed from it, so that members who still poll a removed relay learn the new list.
+
+Because the list is signed, a relay cannot redirect members to a relay of its choosing. Changing the relays (a new reserve relay, a new address, a move to another server) is a new directory with a higher `version` and the event `relays_changed`; no certificate changes. Messages waiting on a relay that is down are delivered when it returns, or expire there: the list does not move them.
+
+Which relay serves files sent as short-lived links (relay protocol, section 11) is not part of the directory: the file descriptor names no relay, so the sender uploads a file through the same relay that carries the message announcing it, and the recipient asks that relay for the link.
 
 ## 6. Groups
 
@@ -202,7 +220,7 @@ Group message sending (a per-recipient envelope with a group header signed by th
  "admin_key":"<X25519, 32 B>","relay_url":"https://...","token":"<16 B>","expires":1800259200}
 ```
 
-This is a QR payload (`nullgis_core.qr_payload`), not an organisation document: it uses the QR payload rules (compact JSON, ASCII with `\u` escapes so that every scanner reads it in byte mode, unknown fields ignored), with binary values in base64url without padding. All fields are required. `org` is 1–200 characters; `admin_key` is the X25519 key of the administrator to whose mailbox the join request goes; `expires` is Unix seconds.
+This is a QR payload (`nullgis_core.qr_payload`), not an organisation document: it uses the QR payload rules (compact JSON, ASCII with `\u` escapes so that every scanner reads it in byte mode, unknown fields ignored), with binary values in base64url without padding. All fields are required. `relay_url` is the relay through which the join request goes and the directory is first fetched; the administrator's application SHOULD put a relay of the directory there (the primary by default), and after joining the client uses the directory's `relays`. `org` is 1–200 characters; `admin_key` is the X25519 key of the administrator to whose mailbox the join request goes; `expires` is Unix seconds.
 
 **Text code.** The same JSON, base32 (RFC 4648, upper case, padding removed), in groups of four characters joined by `-`. A parser ignores whitespace, line breaks and `-` and accepts lower case, so a code wrapped by an e-mail client still works. A parser SHOULD also accept the JSON itself.
 
@@ -225,7 +243,7 @@ Request JSON (signed document, context `org-enroll`, signed by the device's own 
 ```json
 {"box_key":"<X25519>","box_proof":"<proof>","created_at":1800000000,"kind":"join",
  "name":"Jan Kowalski","org_id":"<org_id>","sig":"<64 B>","sign_key":"<Ed25519>",
- "token":"<16 B>","v":1}
+ "token":"<16 B>","v":2}
 ```
 
 - `name`: the name the person proposes (1–128 characters); the administrator decides what goes into the certificate.
@@ -239,7 +257,7 @@ box_proof = base64url( Box(device_x25519_secret, admin_key).encrypt(
 
 The administrator MUST:
 
-1. open the sealed box and check that it is canonical, `v` is 1 and `kind` is `join`;
+1. open the sealed box and check that it is canonical, `v` is 2 and `kind` is `join`;
 2. check `org_id`, the signature with `sign_key`, and `box_proof` (open it with its own X25519 secret and `box_key`, compare in constant time);
 3. reject a request whose `created_at` is more than 10 minutes in the future;
 4. check that the token belongs to an open invitation that is not expired and not used, and mark it used. The administrator's application SHOULD store only a hash of the token. Requests with unknown, used or expired tokens SHOULD be dropped silently (and counted), so spam to the administrator's mailbox achieves nothing.
@@ -278,7 +296,7 @@ New core content types of the message envelope (`nullgis_core.envelope.MessageTy
 | Value | Name | Direction | Body |
 |---|---|---|---|
 | 4 | `ORG_CERTIFICATE` | administrator → member | canonical signed certificate JSON |
-| 5 | `ORG_DIRECTORY_CHANGED` | administrator → members | `{"org_id":"<org_id>","v":1,"version":<n>}` (canonical) |
+| 5 | `ORG_DIRECTORY_CHANGED` | administrator → members | `{"org_id":"<org_id>","v":2,"version":<n>}` (canonical) |
 | 6 | `ORG_RENEWAL_REQUEST` | member → administrator | renewal request JSON (8.4) |
 
 Types 7 (`GROUP_MESSAGE`) and 8 (`GROUP_RECEIPT`), since 0.13.0, are specified in [group-messages.md](group-messages.md).
@@ -292,6 +310,7 @@ They are ordinary messages: receive window and replay register apply. `ORG_DIREC
 | name, title, group name | 128 characters |
 | organisation name | 200 characters |
 | relay URL | 2048 characters |
+| relays of an organisation | 3 |
 | certificate | 8 KiB |
 | directory | 8 MiB |
 | request | 8 KiB |
@@ -302,10 +321,11 @@ They are ordinary messages: receive window and replay register apply. `ORG_DIREC
 
 - **One organisation key, no rotation.** Losing it means restoring from the mandatory backup; a compromised key means creating a new organisation. Delegated issuers (`issuer`) are reserved but not defined.
 - **Revocation is not instant.** It takes effect when a client fetches the new directory (minutes, or longer if the relay is unreachable); a relay can withhold it until the directory expires, after which clients warn.
-- **The relay knows the membership.** It stores the directory in clear: names, titles, roles and public keys of all members. Encrypting the directory is not part of v1.
+- **The relay knows the membership.** It stores the directory in clear: names, titles, roles and public keys of all members. Encrypting the directory is not part of v2. Every relay in `relays` knows it, a reserve relay as much as the primary.
+- **Each relay keeps its own state.** Mailboxes, sessions, the relay log and retention settings are per relay; nothing is copied between relays. Messages waiting on a relay that is down stay there until it returns or they expire.
 - **The invitation is unauthenticated.** Security of joining rests on the organisation fingerprint comparison, once per person.
 - **No forward secrecy** and **the signing key is derived from the X25519 key**, as for all of `nullgis-core` (see [SECURITY.md](../SECURITY.md)).
 
 ## 12. Test vectors
 
-`packages/nullgis-core/tests/vectors/org-v1.json` contains, for fixed test keys: the organisation key, `org_id` and fingerprint, two certificates, a directory with a revocation and an "everyone" group and its SHA-256, an invitation as JSON and as a text code, the confirmation code, a `ORG_DIRECTORY_CHANGED` body, and a join request that opens with the given administrator key. Everything except the join request is deterministic and is rebuilt by the test suite (`generate_org_vectors.py`). The keys in the file are published test values and must never be used for anything else.
+`packages/nullgis-core/tests/vectors/org-v2.json` contains, for fixed test keys: the organisation key, `org_id` and fingerprint, two certificates, a directory with two relays, a revocation and an "everyone" group and its SHA-256, an invitation as JSON and as a text code, the confirmation code, a `ORG_DIRECTORY_CHANGED` body, and a join request that opens with the given administrator key. Everything except the join request is deterministic and is rebuilt by the test suite (`generate_org_vectors.py`). The keys in the file are published test values and must never be used for anything else.
