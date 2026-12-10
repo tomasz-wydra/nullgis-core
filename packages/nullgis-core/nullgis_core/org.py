@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Organisation certificates, signed directory, groups and enrolment (v1).
+"""Organisation certificates, signed directory, groups and enrolment (v2).
 
 An organisation has one Ed25519 key, the *organisation key*, kept by its
 administrator. The administrator never sees anyone's private key: a member's
@@ -15,8 +15,8 @@ Documents
 ---------
 
 * :class:`Certificate` (signature context ``org-cert``),
-* :class:`Directory` with members, revocations, policy and groups
-  (``org-directory``),
+* :class:`Directory` with the organisation's relays, members, revocations,
+  policy and groups (``org-directory``),
 * :class:`EnrolmentRequest`: a join request (with the one-time invitation
   token, sealed to the administrator) or a renewal request (sent inside an
   ordinary envelope), context ``org-enroll``,
@@ -42,7 +42,15 @@ signature (base64url, 64 bytes) made with :func:`nullgis_core.signing.sign`
 over the canonical encoding of the same object without ``sig``. Parsers
 accept only the canonical encoding, so every document has exactly one byte
 representation and one digest. Unknown fields and unknown versions are
-rejected: v1 has no optional extensions, a new field needs ``v: 2``.
+rejected: v2 has no optional extensions, a new field needs ``v: 3``.
+
+Version 2 (nullgis-core 0.19.0) moved the relay address from each
+certificate to the directory: ``relays`` lists one to :data:`MAX_RELAYS`
+relays of the organisation, the first is the primary and the order is the
+priority (this array is not sorted). Every member has a mailbox on each of
+them. Changing the relays is one new directory; no certificate is reissued.
+Version 1 documents are rejected
+(:class:`~nullgis_core.errors.UnsupportedOrgDocument`).
 
 Trust rules
 -----------
@@ -76,6 +84,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable, Sequence
+from urllib.parse import urlsplit
 
 from nacl.exceptions import CryptoError
 from nacl.public import Box, PrivateKey, PublicKey, SealedBox
@@ -93,7 +102,7 @@ from .errors import (
     UnsupportedOrgDocument,
 )
 
-VERSION = 1
+VERSION = 2
 
 CONTEXT_CERT = "org-cert"
 CONTEXT_DIRECTORY = "org-directory"
@@ -117,6 +126,7 @@ MAX_INT = 2**53 - 1              # JSON integers every implementation reads exac
 
 MAX_NAME_CHARS = 128             # member name, title, group name
 MAX_ORG_NAME_CHARS = 200
+MAX_RELAYS = 3                   # relays of one organisation (directory ``relays``)
 MAX_CERT_BYTES = 8 * 1024
 MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 8 * 1024
@@ -226,14 +236,22 @@ def _fields(data: dict, required: Iterable[str], optional: Iterable[str] = ()) -
         raise _bad()
 
 
-def _version(data: dict) -> None:
+def _version(data: dict, expected: int = VERSION) -> None:
+    """Check ``v`` before the fields: a document of another version has
+    other fields, and the reader should learn about the version. Group
+    documents (:mod:`nullgis_core.group`) pass their own ``expected``."""
     v = data.get("v")
     if not isinstance(v, int) or isinstance(v, bool) or v < 1:
         raise _bad()
-    if v != VERSION:
+    if v > expected:
         raise UnsupportedOrgDocument(
-            f"Dokument organizacji w wersji {v}; obsługiwana jest tylko {VERSION}. "
+            f"Dokument organizacji w wersji {v}; obsługiwana jest tylko {expected}. "
             "Zaktualizuj aplikację."
+        )
+    if v < expected:
+        raise UnsupportedOrgDocument(
+            f"Dokument organizacji w starym formacie (wersja {v}) nie jest już "
+            "obsługiwany; organizację trzeba założyć od nowa."
         )
 
 
@@ -392,7 +410,6 @@ class Certificate:
     role: str
     box_key: bytes
     sign_key: bytes
-    relay_url: str
     issued_at: int
     not_before: int
     not_after: int
@@ -438,7 +455,6 @@ class Certificate:
             "role": self.role,
             "box_key": b64url_encode(self.box_key),
             "sign_key": b64url_encode(self.sign_key),
-            "relay_url": self.relay_url,
             "issued_at": self.issued_at,
             "not_before": self.not_before,
             "not_after": self.not_after,
@@ -450,15 +466,15 @@ class Certificate:
 
 
 _CERT_FIELDS = ("v", "org_id", "serial", "member_id", "name", "role", "box_key",
-                "sign_key", "relay_url", "issued_at", "not_before", "not_after",
+                "sign_key", "issued_at", "not_before", "not_after",
                 "issuer", "sig")
 
 
 def _cert_from_dict(data: object) -> Certificate:
     if not isinstance(data, dict):
         raise _bad()
-    _fields(data, _CERT_FIELDS, ("title",))
     _version(data)
+    _fields(data, _CERT_FIELDS, ("title",))
     org = data["org_id"]
     _bin(org, 32)
     role = data["role"]
@@ -470,7 +486,7 @@ def _cert_from_dict(data: object) -> Certificate:
         raise _bad()
     issuer = data["issuer"]
     _bin(issuer, 32)
-    cert = Certificate(
+    return Certificate(
         org_id=org,
         serial=_bin(data["serial"], ID_SIZE),
         member_id=_bin(data["member_id"], ID_SIZE),
@@ -479,22 +495,18 @@ def _cert_from_dict(data: object) -> Certificate:
         title=_text(data["title"], MAX_NAME_CHARS) if "title" in data else "",
         box_key=_bin(data["box_key"], KEY_SIZE),
         sign_key=_bin(data["sign_key"], KEY_SIZE),
-        relay_url=check_relay_url(data["relay_url"], InvalidOrgDocument, required=True),
         issued_at=_int(data["issued_at"]),
         not_before=not_before,
         not_after=not_after,
         issuer=issuer,
         signature=_bin(data["sig"], signing.SIGNATURE_SIZE),
     )
-    if cert.relay_url != data["relay_url"]:
-        raise _bad()      # surrounding whitespace
-    return cert
 
 
 def _verify_cert(cert: Certificate, key: VerifyKey, expected_org: str) -> None:
     if cert.org_id != expected_org:
         raise OrgVerificationError("Certyfikat należy do innej organizacji.")
-    # v1 has a single issuer, the organisation key. The field exists so that
+    # v2, like v1, has a single issuer, the organisation key. The field exists so that
     # delegated issuers can be added later without a format change.
     if cert.issuer != expected_org:
         raise OrgVerificationError("Certyfikat wystawił nieznany wystawca.")
@@ -509,7 +521,6 @@ def issue_certificate(
     role: str,
     box_key: PublicKey | bytes | str,
     sign_key: VerifyKey | bytes | str,
-    relay_url: str,
     not_after: int,
     title: str = "",
     serial: bytes | None = None,
@@ -549,7 +560,6 @@ def issue_certificate(
         title=title,
         box_key=box_raw,
         sign_key=sign_raw,
-        relay_url=relay_url,
         issued_at=now,
         not_before=now if not_before is None else not_before,
         not_after=not_after,
@@ -648,6 +658,8 @@ class Directory:
 
     org_id: str
     org_name: str
+    relays: tuple[str, ...]
+    """The organisation's relays, primary first (order = priority)."""
     version: int
     issued_at: int
     expires_at: int
@@ -664,6 +676,7 @@ class Directory:
             "v": VERSION,
             "org_id": self.org_id,
             "org_name": self.org_name,
+            "relays": list(self.relays),
             "version": self.version,
             "issued_at": self.issued_at,
             "expires_at": self.expires_at,
@@ -685,6 +698,11 @@ class Directory:
         return hashlib.sha256(self.to_json().encode("utf-8")).digest()
 
     # ── queries ──
+
+    @property
+    def primary_relay(self) -> str:
+        """The first relay: the default for invitations."""
+        return self.relays[0]
 
     def is_expired(self, now: float | None = None) -> bool:
         """``expires_at`` has passed: warn, but keep using the directory."""
@@ -773,8 +791,33 @@ class Directory:
         return cert
 
 
-_DIRECTORY_FIELDS = ("v", "org_id", "org_name", "version", "issued_at", "expires_at",
-                     "policy", "members", "revoked", "groups", "sig")
+_DIRECTORY_FIELDS = ("v", "org_id", "org_name", "relays", "version", "issued_at",
+                     "expires_at", "policy", "members", "revoked", "groups", "sig")
+
+
+def _relay_key(url: str) -> str:
+    """One spelling per relay: scheme, lower-case host, port, path without
+    a trailing slash."""
+    parts = urlsplit(url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return f"{parts.scheme}://{(parts.hostname or '').lower()}:{port}{parts.path.rstrip('/')}"
+
+
+def _relay_list(value: object) -> tuple[str, ...]:
+    """``relays``: 1 to MAX_RELAYS valid URLs, no duplicates, order kept."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_RELAYS:
+        raise _bad()
+    relays = []
+    for item in value:
+        url = check_relay_url(item, InvalidOrgDocument, required=True)
+        if url != item:
+            raise _bad()      # surrounding whitespace
+        relays.append(url)
+    # Two spellings of one relay would double the traffic to it.
+    keys = [_relay_key(url) for url in relays]
+    if len(set(keys)) != len(keys):
+        raise _bad("Ten sam relay jest na liście dwa razy.")
+    return tuple(relays)
 
 
 def _revocation_from_dict(data: object) -> Revocation:
@@ -820,8 +863,8 @@ def _group_from_dict(data: object) -> Group:
 
 
 def _directory_from_dict(data: dict) -> Directory:
-    _fields(data, _DIRECTORY_FIELDS)
     _version(data)
+    _fields(data, _DIRECTORY_FIELDS)
     _bin(data["org_id"], 32)
     issued_at = _int(data["issued_at"])
     expires_at = _int(data["expires_at"])
@@ -843,6 +886,7 @@ def _directory_from_dict(data: dict) -> Directory:
     return Directory(
         org_id=data["org_id"],
         org_name=_text(data["org_name"], MAX_ORG_NAME_CHARS),
+        relays=_relay_list(data["relays"]),
         version=_int(data["version"], 1),
         issued_at=issued_at,
         expires_at=expires_at,
@@ -883,6 +927,7 @@ def sign_directory(
     org_signing_key: SigningKey,
     *,
     org_name: str,
+    relays: Sequence[str],
     version: int,
     expires_at: int,
     members: Iterable[Certificate],
@@ -893,7 +938,8 @@ def sign_directory(
 ) -> Directory:
     """Build and sign a directory (administrator side).
 
-    Lists are sorted here; the result is verified exactly as a client would,
+    ``relays`` keeps its order (primary first). Other lists are sorted here;
+    the result is verified exactly as a client would,
     so the administrator cannot publish a directory clients will refuse.
 
     :raises InvalidOrgDocument: a field breaks the format rules.
@@ -906,6 +952,7 @@ def sign_directory(
     body = Directory(
         org_id=org_id(org_signing_key.verify_key),
         org_name=org_name,
+        relays=tuple(relays),
         version=version,
         issued_at=_now(issued_at),
         expires_at=expires_at,
@@ -958,6 +1005,8 @@ class EventKind(Enum):
     GROUP_REMOVED = "group_removed"
     POLICY_CHANGED = "policy_changed"
     ORG_NAME_CHANGED = "org_name_changed"
+    RELAYS_CHANGED = "relays_changed"
+    """The list of relays or their order changed."""
 
 
 @dataclass(frozen=True)
@@ -979,7 +1028,8 @@ class DirectoryUpdate:
 
 def diff_directories(old: Directory | None, new: Directory) -> tuple[DirectoryEvent, ...]:
     """Events that turn ``old`` into ``new``, in a fixed order: certificate
-    events by serial, then revocations, removals, groups, policy, name.
+    events by serial, then revocations, removals, groups, policy, name,
+    relays.
 
     With ``old=None`` (first directory) only additions are reported.
     """
@@ -1046,6 +1096,8 @@ def diff_directories(old: Directory | None, new: Directory) -> tuple[DirectoryEv
             events.append(DirectoryEvent(EventKind.POLICY_CHANGED))
         if old.org_name != new.org_name:
             events.append(DirectoryEvent(EventKind.ORG_NAME_CHANGED))
+        if old.relays != new.relays:
+            events.append(DirectoryEvent(EventKind.RELAYS_CHANGED))
     return tuple(events)
 
 
@@ -1178,9 +1230,9 @@ def _parse_request(raw: str | bytes, admin_private_key: PrivateKey, *, kind: str
                    expected_org: str, now: float | None) -> EnrolmentRequest:
     data = _parse_canonical(raw, MAX_REQUEST_BYTES)
     ref_field = "token" if kind == _KIND_JOIN else "serial"
+    _version(data)
     _fields(data, ("v", "kind", "org_id", ref_field, "box_key", "sign_key", "name",
                    "created_at", "box_proof", "sig"))
-    _version(data)
     if data["kind"] != kind:
         raise _bad()
     org = data["org_id"]
@@ -1318,8 +1370,8 @@ def directory_changed_body(org_id_value: str, version: int) -> str:
 def parse_directory_changed(body: str) -> tuple[str, int]:
     """:returns: ``(org_id, version)``."""
     data = _parse_canonical(body, 1024)
-    _fields(data, ("v", "org_id", "version"))
     _version(data)
+    _fields(data, ("v", "org_id", "version"))
     _bin(data["org_id"], 32)
     return data["org_id"], _int(data["version"], 1)
 

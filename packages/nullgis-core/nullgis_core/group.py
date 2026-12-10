@@ -47,7 +47,6 @@ from ._codec import b64url_encode
 from .errors import GroupPermissionError, OrgVerificationError, SignatureError
 from .org import (
     ID_SIZE,
-    VERSION,
     Certificate,
     Directory,
     _bad,
@@ -65,6 +64,8 @@ from .org import (
     canonical_json,
     new_id,
 )
+
+VERSION = 1                      # group documents; the organisation formats have their own (org.VERSION)
 
 CONTEXT_MESSAGE = "group-message"
 CONTEXT_ACK = "group-ack"
@@ -198,7 +199,7 @@ def parse_message(body: str | bytes) -> GroupMessage:
     :func:`verify_message` before trusting it."""
     data = _parse_canonical(body, MAX_MESSAGE_BYTES)
     _fields(data, _MESSAGE_FIELDS)
-    _version(data)
+    _version(data, VERSION)
     if data["kind"] not in KINDS:
         raise _bad("Nieznany rodzaj wiadomości grupowej.")
     unsigned, sig = _split_signature(data)
@@ -389,7 +390,7 @@ def parse_receipt(body: str | bytes) -> Receipt:
     :func:`verify_receipt`)."""
     data = _parse_canonical(body, MAX_RECEIPT_BYTES)
     _fields(data, _RECEIPT_FIELDS)
-    _version(data)
+    _version(data, VERSION)
     _bin(data["org_id"], 32)
     raw = data["entries"]
     if not isinstance(raw, list) or not raw or len(raw) > MAX_RECEIPT_ENTRIES:

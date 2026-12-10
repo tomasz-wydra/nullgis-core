@@ -1033,7 +1033,8 @@ from nullgis_core import RelayRejected, fetch_directory, org, publish_directory 
 @pytest.fixture
 def signed_directory():
     org_key = org.generate_org_key()
-    return org.sign_directory(org_key, org_name="Org", version=3, issued_at=1_800_000_000,
+    return org.sign_directory(org_key, org_name="Org", relays=["https://relay.example"],
+                              version=3, issued_at=1_800_000_000,
                               expires_at=1_800_604_800, members=[])
 
 
