@@ -55,4 +55,4 @@ Contributions are welcome. Every commit must be signed off under the Developer C
 
 ## License
 
-`nullgis-core` is licensed under the **Apache License 2.0** (releases up to and including 0.3.0 were MIT). See [packages/nullgis-core/LICENSE](packages/nullgis-core/LICENSE).
+This repository and the `nullgis-core` package are licensed under the **Apache License 2.0** (releases up to and including 0.3.0 were MIT). See [LICENSE](LICENSE) and [NOTICE](NOTICE); the package carries the same files in `packages/nullgis-core/`.
