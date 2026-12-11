@@ -34,7 +34,7 @@ Pull requests from forks are checked automatically by the **DCO** workflow. A pu
 
 ## Licensing of contributions
 
-Contributions are accepted under the license of the code they change ("inbound = outbound"). `packages/nullgis-core/` is licensed under the Apache License 2.0.
+Contributions are accepted under the license of the code they change ("inbound = outbound"). The whole repository, including `packages/nullgis-core/`, is licensed under the Apache License 2.0.
 
 Do not add code copied from projects under incompatible licenses (for example GPL code).
 
